@@ -963,7 +963,16 @@ def _criteria(row: Row, req: ScreenRequest, today: date) -> list[Criterion]:
     )
 
     rank = row.iv_rank
-    if req.bias in ("buy_premium", "long_vega"):
+    if row.dte == 0:
+        # A same-day expiry: IV rank places the 30-day IV in its year, the
+        # regime of the next weeks -- a 0DTE structure lives hours, priced
+        # off today's IV and today's calendar (a CPI print, a 14:00 FOMC),
+        # and its delta-picked strikes already sit further out on a jumpy
+        # day. Reported, not judged; the 0DTE backtest found the IV at entry
+        # separated nothing either.
+        passed = None
+        want = "not judged on a same-day expiry (it measures the 30-day regime, not today)"
+    elif req.bias in ("buy_premium", "long_vega"):
         passed = None if rank is None else rank <= CHEAP_IV_RANK
         want = f"wanted at or under {CHEAP_IV_RANK:.0f} % (implied cheap against its own year)"
     elif req.bias == "sell_premium":

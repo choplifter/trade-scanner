@@ -1490,3 +1490,18 @@ def test_a_written_structure_with_no_credit_once_crossed_is_left_out_and_named()
     body = _run(_Service({"A": _chain(spread=0.45)}), ScreenRequest(symbols=["A"], strategy="credit_spread"), closes={"A": _closes(0.01)})
     assert body["rows"] == []
     assert body["excluded_no_credit"] == ["A"]
+
+
+def test_iv_rank_is_reported_but_not_judged_on_a_same_day_expiry():
+    from datetime import date as _date
+
+    from app.options.screener import Row, ScreenRequest, _criteria
+
+    req = ScreenRequest(strategy="iron_condor", symbols=["SPY"], scan_universe=False)
+    today = _date(2026, 10, 13)
+    zero = Row(symbol="SPY", expiry=today, dte=0, iv_rank=12.0, iv_rank_samples=250)
+    month = Row(symbol="SPY", expiry=_date(2026, 11, 20), dte=38, iv_rank=12.0, iv_rank_samples=250)
+    rank0 = next(c for c in _criteria(zero, req, today) if c.key == "iv_rank")
+    rank38 = next(c for c in _criteria(month, req, today) if c.key == "iv_rank")
+    assert rank0.passed is None and rank0.value == 12.0 and "same-day" in rank0.detail
+    assert rank38.passed is False, "a 12 % rank still fails a premium-selling screen at 38 days"

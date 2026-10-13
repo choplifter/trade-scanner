@@ -2028,9 +2028,11 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
                       {row.ref_iv != null && <span className="screen-ref"> {row.ref_dte}d</span>}
                     </td>
                     <td
-                      className={toneClass(sideTone(ivTone(row.iv_rank), selling))}
+                      className={row.dte === 0 ? undefined : toneClass(sideTone(ivTone(row.iv_rank), selling))}
                       title={
-                        row.iv_rank == null
+                        row.dte === 0
+                          ? "Not judged on a same-day expiry: IV rank places the 30-day IV in its year -- the regime of the next weeks -- while a 0DTE structure lives hours, priced off today's IV and today's calendar."
+                          : row.iv_rank == null
                           ? `${row.iv_rank_samples} sessions recorded, 20 needed`
                           : withBook(`Today's IV at ${row.iv_rank.toFixed(0)} % of its 52-week range (${row.iv_rank_samples} sessions). From 60 % rich against its own year, up to 30 % cheap -- coloured like IV/RV for this screen's side, on the IV-rank bands used everywhere else.`, NATENBERG.ivAsPredictor)
                       }
