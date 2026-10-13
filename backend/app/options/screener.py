@@ -936,7 +936,13 @@ def _criteria(row: Row, req: ScreenRequest, today: date) -> list[Criterion]:
         )
 
     ratio = row.iv_rv_ratio
-    if req.bias == "buy_premium":
+    if row.dte == 0:
+        # Same-day expiry: the ratio is read on the 20-90 day IV (see
+        # ref_iv) against 20 sessions of realised vol -- the weeks ahead,
+        # not today. Reported, not judged, like the IV rank below.
+        passed = None
+        want = "not judged on a same-day expiry (read on the 30-60 day IV, not today's)"
+    elif req.bias == "buy_premium":
         passed = None if ratio is None else ratio <= CHEAP_IV_RATIO
         want = f"wanted at or under {CHEAP_IV_RATIO:.2f} (implied cheap against realised)"
     elif req.bias == "sell_premium":

@@ -2017,7 +2017,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
                       </>
                     )}
                     <td
-                      className={toneClass(sideTone(ratioTone(row.iv_rv_ratio), selling))}
+                      className={row.dte === 0 ? undefined : toneClass(sideTone(ratioTone(row.iv_rv_ratio), selling))}
                       title={
                         row.ref_iv != null && row.ref_expiry
                           ? withBook(`Judged on ${formatExpiry(row.ref_expiry)} (${row.ref_dte} d), IV ${pct(row.ref_iv)}: the ${row.dte}-day chain screened is outside the 20-90 day band, and a chain that near prices the next few sessions rather than the stock. The IV rank is read on the same expiry.`, NATENBERG.historicalVol, NATENBERG.ivAsPredictor)
