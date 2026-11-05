@@ -49,6 +49,7 @@ import { useAuth } from "./hooks/useAuth";
 import { useDashboardLayout, type WidgetId } from "./hooks/useDashboardLayout";
 import { useMarketConditions } from "./hooks/useMarketConditions";
 import { useMarketSession } from "./hooks/useMarketSession";
+import { EtClock } from "./components/common/EtClock";
 import { useReplaySession } from "./hooks/useReplaySession";
 import { useTradingMode } from "./hooks/useTradingMode";
 import type { TradingMode } from "./api/tradingMode";
@@ -121,7 +122,7 @@ function AppShell({ user, onLogout }: AppShellProps) {
     setChartFocus({ ...focus });
   }, []);
 
-  const session = useMarketSession();
+  const { session, nextChange } = useMarketSession();
   const conditions = useMarketConditions();
   const alarms = useAlarms();
   const dashboardLayout = useDashboardLayout();
@@ -410,6 +411,7 @@ function AppShell({ user, onLogout }: AppShellProps) {
                 )}
               </span>
             )}
+            <EtClock nextChange={nextChange} />
             <span className="session-badge" data-session={session}>
               <span className="session-dot" />
               {SESSION_LABEL[session] ?? session}

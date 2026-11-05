@@ -1579,10 +1579,22 @@ async def screen_underlyings(
     earnings_calendar=None,
     iv_store=None,
     universe: dict | None = None,
+    progress=None,
 ) -> dict:
     """The screen: one row per symbol, ranked, with what every criterion
     found. One chain fetch per symbol (cached five minutes like every other
-    chain in the app) and one batched bars call for all of them."""
+    chain in the app) and one batched bars call for all of them.
+
+    `progress`, when given, is called as progress(phase, done, total) --
+    "bars" once, then "chains" as each symbol is priced -- for the tab's
+    progress bar (app.options.screen_progress)."""
+
+    def report(phase: str, done: int, total: int) -> None:
+        if progress is not None:
+            try:
+                progress(phase, done, total)
+            except Exception:
+                logger.debug("Screener: progress callback failed", exc_info=True)
     from app.market_data.bars import get_daily_bars_multi
 
     pre: Preselection | None = None
@@ -1597,6 +1609,7 @@ async def screen_underlyings(
             field="symbols",
         )
     today = today or datetime.now(timezone.utc).date()
+    report("bars", 0, len(symbols))
 
     # The account the rows are sized against. Best-effort: a screen is
     # still worth reading without one, it just cannot say "that is a
@@ -1618,12 +1631,18 @@ async def screen_underlyings(
     except Exception:
         logger.warning("Screener: daily bars failed, realised vol unavailable", exc_info=True)
 
-    rows = await asyncio.gather(
-        *(
-            _priced(service, symbol, req, today, closes.get(symbol, []), earnings_calendar, iv_store, equity)
-            for symbol in symbols
-        )
-    )
+    priced_count = 0
+    report("chains", 0, len(symbols))
+
+    async def priced(symbol: str):
+        nonlocal priced_count
+        try:
+            return await _priced(service, symbol, req, today, closes.get(symbol, []), earnings_calendar, iv_store, equity)
+        finally:
+            priced_count += 1
+            report("chains", priced_count, len(symbols))
+
+    rows = await asyncio.gather(*(priced(symbol) for symbol in symbols))
     excluded = [r for r in rows if r.excluded_by_earnings]
     no_credit_rows = [r for r in rows if r.excluded_no_credit and not r.excluded_by_earnings]
     ranked = rank_rows([r for r in rows if not r.excluded_by_earnings and not r.excluded_no_credit], req.bias)

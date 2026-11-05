@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query, Request
 
 from app.market_data.gamma_exposure import call_wall, gamma_flip_strike, put_wall, top_walls
 from app.market_data.gex_plan import compute_gex_plan
-from app.services.market_clock import ET, current_session
+from app.services.market_clock import ET, current_session, next_session_change
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +26,13 @@ async def health(request: Request) -> dict:
 
 @router.get("/session")
 async def session(_: Request) -> dict:
+    upcoming = next_session_change()
     return {
         "session": current_session(),
         "checked_at": datetime.now(timezone.utc).isoformat(),
+        # The header clock's countdown: when the session next changes and to
+        # what, off the NYSE calendar (holidays, half days).
+        "next_change": {"at": upcoming[0].isoformat(), "session": upcoming[1]} if upcoming else None,
     }
 
 

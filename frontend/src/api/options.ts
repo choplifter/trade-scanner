@@ -91,8 +91,24 @@ export function latestScreen(strategy: string): Promise<{
   return getJson(`/trading/options/screen/latest?strategy=${encodeURIComponent(strategy)}`);
 }
 
-export function screenUnderlyings(body: ScreenRequest): Promise<ScreenResponse> {
-  return send<ScreenResponse>("POST", "/trading/options/screen", body);
+/** With `progressId` (a UUID the caller picks), getScreenProgress reads how
+ * far the screen has got while this request runs. */
+export function screenUnderlyings(body: ScreenRequest, progressId?: string): Promise<ScreenResponse> {
+  const query = progressId ? `?progress_id=${encodeURIComponent(progressId)}` : "";
+  return send<ScreenResponse>("POST", `/trading/options/screen${query}`, body);
+}
+
+export interface ScreenProgress {
+  /** "starting" | "bars" | "chains" */
+  phase: string;
+  done: number;
+  total: number;
+  finished: boolean;
+  elapsed_seconds: number;
+}
+
+export function getScreenProgress(progressId: string): Promise<ScreenProgress> {
+  return getJson<ScreenProgress>(`/trading/options/screen/progress/${encodeURIComponent(progressId)}`);
 }
 
 /** Closed option spreads for one calendar range (day | week | month | all). */

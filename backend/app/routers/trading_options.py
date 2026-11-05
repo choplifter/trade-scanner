@@ -17,6 +17,7 @@ from app.ai.options_suggest import suggest_options_ideas
 from app.options.optimize import OptimizeRequest, compare_horizons, optimize_structures
 from app.auth.dependency import get_current_user
 from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate
+from app.options.screen_progress import ScreenProgress
 from app.options.screener import ScreenRequest, screen_underlyings
 from app.options.position_risk import spread_risks
 from app.options.service import OptionsService, market_order_refusal
@@ -655,12 +656,36 @@ async def import_barchart_screen(body: BarchartImportBody, request: Request, ser
     }
 
 
+_SCREEN_PROGRESS = ScreenProgress()
+
+
+@router.get("/screen/progress/{progress_id}")
+async def screen_progress(progress_id: str) -> dict:
+    """How far the screen started with this `progress_id` has got -- polled
+    by the tab while the POST below runs."""
+    found = _SCREEN_PROGRESS.get(progress_id) if ScreenProgress.valid(progress_id) else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="No screen running under that id")
+    return found
+
+
 @router.post("/screen")
-async def screen(body: ScreenRequest, request: Request, service: OptionsService = Depends(_service)) -> dict:
+async def screen(
+    body: ScreenRequest,
+    request: Request,
+    service: OptionsService = Depends(_service),
+    progress_id: str | None = Query(default=None, max_length=64),
+) -> dict:
     """Which of these underlyings suit the strategy -- one chain fetch per
     symbol, so the caller sends a list it has already narrowed (the
     watchlist, the scanner's movers), not a universe. Read-only: nothing is
-    priced into a ticket and nothing is ordered."""
+    priced into a ticket and nothing is ordered.
+
+    With `progress_id` (a UUID the page picks), how far it has got can be
+    read from GET /screen/progress/{progress_id} while it runs."""
+    tracked = ScreenProgress.valid(progress_id)
+    if tracked:
+        _SCREEN_PROGRESS.start(progress_id)
     try:
         result = await screen_underlyings(
             service,
@@ -673,6 +698,9 @@ async def screen(body: ScreenRequest, request: Request, service: OptionsService 
             # option is written on (see app.alpaca.universe.Universes).
             universe=getattr(request.app.state, "options_universe", None)
             or getattr(request.app.state, "universe", None),
+            progress=(lambda phase, done, total: _SCREEN_PROGRESS.update(progress_id, phase, done, total))
+            if tracked
+            else None,
         )
     except TradingError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
@@ -681,6 +709,9 @@ async def screen(body: ScreenRequest, request: Request, service: OptionsService 
     except Exception:
         logger.exception("Options screen failed for %d symbols", len(body.symbols or []))
         raise HTTPException(status_code=502, detail="Failed to screen these underlyings")
+    finally:
+        if tracked:
+            _SCREEN_PROGRESS.finish(progress_id)
     # Each valued row, kept to be settled after its expiry.
     from app.options.screen_job import record_screen
 

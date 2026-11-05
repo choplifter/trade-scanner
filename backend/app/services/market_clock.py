@@ -68,6 +68,30 @@ def current_session(now: datetime | None = None) -> Session:
     return "closed"
 
 
+def next_session_change(now: datetime | None = None) -> tuple[datetime, Session] | None:
+    """When the session next changes and what it changes to -- the header
+    clock's "close in 2h 14m". Off the NYSE calendar like current_session,
+    so a holiday is skipped and a half day closes at 13:00. None only if no
+    trading day lies within the lookahead (never, in practice)."""
+    now = (now or datetime.now(ET)).astimezone(ET)
+    day = now.date()
+    for _ in range(10):
+        hours = trading_hours_for(day)
+        if hours is not None:
+            market_open, market_close = hours
+            boundaries = (
+                (datetime.combine(day, PREMARKET_START, tzinfo=ET), "premarket"),
+                (market_open, "regular"),
+                (market_close, "afterhours"),
+                (datetime.combine(day, AFTERHOURS_END, tzinfo=ET), "closed"),
+            )
+            for at, session in boundaries:
+                if at > now:
+                    return at, session
+        day = day + timedelta(days=1)
+    return None
+
+
 def next_trading_day(day: date, *, max_lookahead: int = 10) -> date:
     """The first NYSE trading day strictly after `day` -- the session an
     after-close report moves. Walks forward over weekends and holidays;

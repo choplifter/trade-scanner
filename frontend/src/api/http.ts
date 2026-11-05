@@ -192,6 +192,8 @@ export function removeWatchlistSymbol(symbol: string): Promise<{ symbols: string
 export interface SessionResponse {
   session: string;
   checked_at: string;
+  /** When the session next changes and to what -- the header clock's countdown. */
+  next_change: { at: string; session: string } | null;
 }
 
 export function getSession(): Promise<SessionResponse> {

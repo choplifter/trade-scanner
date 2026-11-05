@@ -3,7 +3,7 @@ import { BarchartImportPanel } from "./BarchartImportPanel";
 import { NATENBERG, withBook } from "./bookRefs";
 
 import { OrderRejectedError } from "../../api/http";
-import { latestScreen, screenUnderlyings } from "../../api/options";
+import { getScreenProgress, latestScreen, screenUnderlyings, type ScreenProgress } from "../../api/options";
 import { getStored, setStored } from "../../api/prefs";
 import { useWatchlist } from "../../hooks/useWatchlist";
 import type {
@@ -1180,6 +1180,8 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
   // Coloured for the screen the rows came from, not the button pressed since.
   const selling = SELLING_SCREENS.has(result?.strategy ?? strategy);
   const [loading, setLoading] = useState(false);
+  // How far the running scan has got, polled while it runs.
+  const [progress, setProgress] = useState<ScreenProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   // Which rows have their other candidates unfolded.
@@ -1388,6 +1390,13 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
     if (!universe && symbols.length === 0) return;
     setLoading(true);
     setError(null);
+    const progressId = newProgressId();
+    setProgress({ phase: "starting", done: 0, total: 0, finished: false, elapsed_seconds: 0 });
+    const poll = setInterval(() => {
+      getScreenProgress(progressId)
+        .then((p) => setProgress((cur) => (cur ? p : cur)))
+        .catch(() => {});
+    }, 1000);
     try {
       const bounds = {
         strategy,
@@ -1408,6 +1417,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
       setResult(
         await screenUnderlyings(
           universe ? { ...bounds, scan_universe: true, limit: 100 } : { ...bounds, symbols: symbols.slice(0, 60) },
+          progressId,
         ),
       );
       // A new run comes back in the server's own ranking; a sort chosen for
@@ -1416,6 +1426,8 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
     } catch (err: unknown) {
       setError(err instanceof OrderRejectedError ? err.detail.message : err instanceof Error ? err.message : String(err));
     } finally {
+      clearInterval(poll);
+      setProgress(null);
       setLoading(false);
     }
   };
@@ -1628,7 +1640,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
             {loading ? "Reading chains…" : `Scan ${universe ? "the universe" : `${Math.min(symbols.length, 60)} watchlist symbols`}`}
           </button>
           <span className="order-hint">
-            for {structureName(strategy, side)} · one option chain per symbol, about {universe ? "15-30" : `${Math.max(5, Math.round(Math.min(symbols.length, 60) * 0.4))}`} s
+            for {structureName(strategy, side)} · one option chain per symbol, about {universe ? "60" : `${Math.max(5, Math.round(Math.min(symbols.length, 60) * 0.4))}`} s
           </span>
           <button
             type="button"
@@ -1641,6 +1653,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
           </button>
         </div>
       </div>
+      {loading && progress && <ScanProgress progress={progress} />}
       <ScreenerHelp open={helpOpen} onClose={() => setHelpOpen(false)} strategy={strategy} />
 
       {!result && !loading && (
@@ -2184,6 +2197,38 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
       <div className="screen-import">
         <BarchartImportPanel onSelectSymbol={onSelectSymbol} />
       </div>
+    </div>
+  );
+}
+
+/** A fresh id for one scan's progress. randomUUID is there on localhost (a
+ * secure context); the fallback only has to be unique among a few scans. */
+function newProgressId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return `scan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** The running scan: daily bars first (one batched call), then a chain per
+ * symbol -- the part that takes the time, so it carries the bar. */
+function ScanProgress({ progress }: { progress: ScreenProgress }) {
+  const { phase, done, total, elapsed_seconds: elapsed } = progress;
+  const share = phase === "chains" && total > 0 ? 0.05 + 0.95 * (done / total) : phase === "bars" ? 0.03 : 0;
+  // Only once a few chains are in: the first ones say little about the rest.
+  const left = phase === "chains" && done >= 5 && done < total ? Math.round((elapsed / done) * (total - done)) : null;
+  const label =
+    phase === "chains"
+      ? `Pricing option chains ${done} / ${total}`
+      : phase === "bars"
+        ? `Reading daily bars for ${total} symbols`
+        : "Picking the symbols";
+  return (
+    <div className="scan-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
+      <div className="scan-progress-track">
+        <span className="scan-progress-fill" style={{ width: `${Math.round(share * 100)}%` }} />
+      </div>
+      <span className="scan-progress-label">
+        {label} · {Math.round(elapsed)} s{left != null ? ` · about ${left} s left` : ""}
+      </span>
     </div>
   );
 }
