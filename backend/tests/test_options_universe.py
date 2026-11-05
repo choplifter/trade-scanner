@@ -223,3 +223,32 @@ def test_an_exchange_the_sdk_does_not_know_does_not_empty_both_pools():
 
     suggestions = asyncio.run(list_active_equity_symbols(_StrictClients()))
     assert {s.symbol for s in suggestions} == set(BOARD)
+
+
+def test_every_symbol_in_a_batch_gets_its_bars_and_a_twenty_day_average():
+    """Measured 2026-11-05: limit=20 x batch is a total across the batch in
+    alpaca-py, the bars arrive in symbol order and 40 days hold ~27
+    sessions, so the alphabetical tail of each batch had no bars at all --
+    neither pool held a symbol from U to Z. No limit is asked for, and the
+    averages read the last 20 sessions only."""
+    seen = {}
+
+    class _LongData(_Data):
+        def get_stock_bars(self, request):
+            seen["limit"] = request.limit
+            symbols = request.symbol_or_symbols
+            # Seven quiet sessions, then twenty at the board's volume.
+            return _BarSet(
+                {
+                    s: [_Bar(close=BOARD[s][0], volume=1.0)] * 7 + [_Bar(close=BOARD[s][0], volume=BOARD[s][1])] * 20
+                    for s in symbols
+                    if s in BOARD
+                }
+            )
+
+    class _LongClients(_Clients):
+        data = _LongData()
+
+    pools = asyncio.run(build_universes(_LongClients(), _settings()))
+    assert seen["limit"] is None
+    assert pools.options["AAPL"].avg_vol_20d == BOARD["AAPL"][1]

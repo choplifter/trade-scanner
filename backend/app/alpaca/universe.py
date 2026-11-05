@@ -218,7 +218,12 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
                     symbol_or_symbols=batch,
                     timeframe=TimeFrame.Day,
                     start=start,
-                    limit=20 * len(batch),
+                    # No limit: alpaca-py reads it as the total across the
+                    # whole batch, not per symbol, and the bars come back
+                    # in symbol order -- 20 x 500 against ~27 sessions each
+                    # cut off the alphabetical last quarter of every batch
+                    # (no XOM, WMT or UBER in either pool). Pagination
+                    # fetches the rest.
                     feed=clients.feed,
                 ),
             )
@@ -227,6 +232,8 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
             continue
 
         for symbol, bars in bar_set.data.items():
+            # 40 calendar days hold ~27 sessions; the averages are 20-day.
+            bars = bars[-20:]
             if not bars:
                 continue
             prev_close = bars[-1].close
