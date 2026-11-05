@@ -73,6 +73,33 @@ def test_a_pass_screens_every_strategy_and_stores_each_answer():
     assert set(store.saved) == set(STRATEGIES)
 
 
+def test_a_pass_reads_the_options_pool_not_the_scanners():
+    """The scanner's pool is 2-100 dollars without ETFs; the tab's own
+    screen reads the options pool, and the stored table must match it."""
+    seen = []
+
+    async def screen(service, clients, req, **kwargs):
+        seen.append(kwargs["universe"])
+        return {"rows": [], "strategy": req.strategy}
+
+    class _Both(_State):
+        options_universe = {"SPY": object()}
+
+    import app.options.screen_job as job
+
+    original = job.screen_underlyings
+    job.screen_underlyings = screen
+    try:
+        asyncio.run(run_once(lambda: object(), object(), _Store(), _Both()))
+        assert all(u is _Both.options_universe for u in seen)
+        seen.clear()
+        # No options pool (built before it existed): the scanner's, not nothing.
+        asyncio.run(run_once(lambda: object(), object(), _Store(), _State()))
+        assert all(u is _State.universe for u in seen)
+    finally:
+        job.screen_underlyings = original
+
+
 def test_an_empty_answer_does_not_replace_a_good_stored_table():
     async def screen(service, clients, req, **kwargs):
         return {"rows": [], "strategy": req.strategy}

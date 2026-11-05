@@ -77,7 +77,10 @@ async def run_once(service_factory, clients, store, state, *, limit: int = LIMIT
                 ScreenRequest(symbols=None, scan_universe=True, limit=limit, strategy=strategy),
                 earnings_calendar=getattr(state, "earnings_calendar", None),
                 iv_store=getattr(state, "iv_history_store", None),
-                universe=getattr(state, "universe", None),
+                # The options pool, as the tab's own screen reads it (see
+                # routers.trading_options.screen) -- the scanner's is tuned
+                # for cheap intraday movers and holds no ETFs.
+                universe=getattr(state, "options_universe", None) or getattr(state, "universe", None),
             )
         except Exception:
             logger.warning("Background screen failed for %s", strategy, exc_info=True)
