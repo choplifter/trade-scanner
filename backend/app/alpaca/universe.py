@@ -60,7 +60,15 @@ def _looks_like_warrant(name: str | None) -> bool:
     return any(marker in upper for marker in _WARRANT_NAME_MARKERS)
 
 
-_BATCH_SIZE = 500
+# Symbols per daily-bars request. ~27 sessions each keeps a batch inside one
+# 10,000-bar page; at 500 a batch was two full pages, and during market
+# hours (measured 2026-11-05) batch after batch hit the 30 s read timeout
+# and was dropped -- 500 candidates gone from both pools each time.
+_BATCH_SIZE = 200
+# A batch that fails is asked for again before it is skipped: a skipped
+# batch is a silent hole in the universe.
+_BATCH_ATTEMPTS = 3
+_RETRY_PAUSE_SECONDS = 2.0
 _MOVERS_TOP = 50
 
 
@@ -179,6 +187,39 @@ async def build_universe(clients: AlpacaClients, settings: Settings) -> dict[str
     return (await build_universes(clients, settings)).scanner
 
 
+async def _bars_for_batch(clients: AlpacaClients, batch: list[str], start: datetime):
+    """One batch's daily bars, retried before it is given up on."""
+    for attempt in range(1, _BATCH_ATTEMPTS + 1):
+        try:
+            return await asyncio.to_thread(
+                clients.data.get_stock_bars,
+                StockBarsRequest(
+                    symbol_or_symbols=batch,
+                    timeframe=TimeFrame.Day,
+                    start=start,
+                    # No limit: alpaca-py reads it as the total across the
+                    # whole batch, not per symbol, and the bars come back
+                    # in symbol order -- 20 x 500 against ~27 sessions each
+                    # cut off the alphabetical last quarter of every batch
+                    # (no XOM, WMT or UBER in either pool). Pagination
+                    # fetches the rest.
+                    feed=clients.feed,
+                ),
+            )
+        except Exception:
+            if attempt == _BATCH_ATTEMPTS:
+                logger.exception(
+                    "Failed fetching daily bars for a universe batch (%d symbols, %s..%s), skipping it",
+                    len(batch),
+                    batch[0],
+                    batch[-1],
+                )
+                return None
+            logger.warning("Daily bars for a universe batch failed (attempt %d), retrying", attempt, exc_info=True)
+            await asyncio.sleep(_RETRY_PAUSE_SECONDS * attempt)
+    return None
+
+
 async def build_universes(clients: AlpacaClients, settings: Settings) -> Universes:
     """Build both pools of symbols from one pass over the daily bars.
 
@@ -211,24 +252,8 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
     options: dict[str, UniverseSymbol] = {}
 
     for batch in _chunk(candidates, _BATCH_SIZE):
-        try:
-            bar_set = await asyncio.to_thread(
-                clients.data.get_stock_bars,
-                StockBarsRequest(
-                    symbol_or_symbols=batch,
-                    timeframe=TimeFrame.Day,
-                    start=start,
-                    # No limit: alpaca-py reads it as the total across the
-                    # whole batch, not per symbol, and the bars come back
-                    # in symbol order -- 20 x 500 against ~27 sessions each
-                    # cut off the alphabetical last quarter of every batch
-                    # (no XOM, WMT or UBER in either pool). Pagination
-                    # fetches the rest.
-                    feed=clients.feed,
-                ),
-            )
-        except Exception:
-            logger.exception("Failed fetching daily bars for a universe batch, skipping it")
+        bar_set = await _bars_for_batch(clients, batch, start)
+        if bar_set is None:
             continue
 
         for symbol, bars in bar_set.data.items():

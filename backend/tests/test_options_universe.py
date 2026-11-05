@@ -252,3 +252,27 @@ def test_every_symbol_in_a_batch_gets_its_bars_and_a_twenty_day_average():
     pools = asyncio.run(build_universes(_LongClients(), _settings()))
     assert seen["limit"] is None
     assert pools.options["AAPL"].avg_vol_20d == BOARD["AAPL"][1]
+
+
+def test_a_batch_that_times_out_is_asked_for_again_rather_than_dropped(monkeypatch):
+    """Measured 2026-11-05 during market hours: batch after batch hit the
+    30 s read timeout and was skipped, each a silent hole of hundreds of
+    candidates in both pools."""
+    import app.alpaca.universe as universe
+
+    monkeypatch.setattr(universe, "_RETRY_PAUSE_SECONDS", 0.0)
+    calls = {"n": 0}
+
+    class _FlakyData(_Data):
+        def get_stock_bars(self, request):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise TimeoutError("read timed out")
+            return super().get_stock_bars(request)
+
+    class _FlakyClients(_Clients):
+        data = _FlakyData()
+
+    pools = asyncio.run(build_universes(_FlakyClients(), _settings()))
+    assert calls["n"] == 2
+    assert "MU" in pools.options
