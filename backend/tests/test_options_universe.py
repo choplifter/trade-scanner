@@ -276,3 +276,33 @@ def test_a_batch_that_times_out_is_asked_for_again_rather_than_dropped(monkeypat
     pools = asyncio.run(build_universes(_FlakyClients(), _settings()))
     assert calls["n"] == 2
     assert "MU" in pools.options
+
+
+def test_bar_batches_are_fetched_a_few_at_a_time(monkeypatch):
+    """One at a time, a build took 15 minutes on a slow afternoon; all at
+    once would hit the data plan's rate limit. A few in flight."""
+    import threading
+    import time
+
+    import app.alpaca.universe as universe
+
+    monkeypatch.setattr(universe, "_BATCH_SIZE", 1)
+    lock = threading.Lock()
+    state = {"now": 0, "peak": 0}
+
+    class _SlowData(_Data):
+        def get_stock_bars(self, request):
+            with lock:
+                state["now"] += 1
+                state["peak"] = max(state["peak"], state["now"])
+            time.sleep(0.05)
+            with lock:
+                state["now"] -= 1
+            return super().get_stock_bars(request)
+
+    class _SlowClients(_Clients):
+        data = _SlowData()
+
+    pools = asyncio.run(build_universes(_SlowClients(), _settings()))
+    assert 1 < state["peak"] <= universe._BATCH_CONCURRENCY
+    assert pools.options == _build().options, "the same pools as one batch at a time"

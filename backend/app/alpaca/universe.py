@@ -69,6 +69,11 @@ _BATCH_SIZE = 200
 # batch is a silent hole in the universe.
 _BATCH_ATTEMPTS = 3
 _RETRY_PAUSE_SECONDS = 2.0
+# Batches in flight at once. One at a time, ~64 batches took 4 minutes
+# before the open and 15 during a slow market-hours afternoon (2026-11-05),
+# each request mostly waiting on Alpaca. A few together cut that without
+# coming near the data plan's per-minute limit.
+_BATCH_CONCURRENCY = 4
 _MOVERS_TOP = 50
 
 
@@ -251,8 +256,15 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
     universe: dict[str, UniverseSymbol] = {}
     options: dict[str, UniverseSymbol] = {}
 
-    for batch in _chunk(candidates, _BATCH_SIZE):
-        bar_set = await _bars_for_batch(clients, batch, start)
+    gate = asyncio.Semaphore(_BATCH_CONCURRENCY)
+
+    async def fetch(batch: list[str]):
+        async with gate:
+            return await _bars_for_batch(clients, batch, start)
+
+    # Gathered in batch order, so the pools come out as they did one at a time.
+    bar_sets = await asyncio.gather(*(fetch(batch) for batch in _chunk(candidates, _BATCH_SIZE)))
+    for bar_set in bar_sets:
         if bar_set is None:
             continue
 
