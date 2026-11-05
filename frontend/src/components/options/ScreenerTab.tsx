@@ -1392,11 +1392,21 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
     setError(null);
     const progressId = newProgressId();
     setProgress({ phase: "starting", done: 0, total: 0, finished: false, elapsed_seconds: 0 });
-    const poll = setInterval(() => {
+    // Asked again a second after each answer, not on a fixed beat: a scan
+    // keeps the backend busy, and a fixed beat stacks unanswered polls.
+    let polling = true;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const poll = () => {
       getScreenProgress(progressId)
-        .then((p) => setProgress((cur) => (cur ? p : cur)))
-        .catch(() => {});
-    }, 1000);
+        .then((p) => {
+          if (polling) setProgress(p);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (polling) pollTimer = setTimeout(poll, 1000);
+        });
+    };
+    pollTimer = setTimeout(poll, 1000);
     try {
       const bounds = {
         strategy,
@@ -1426,7 +1436,8 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
     } catch (err: unknown) {
       setError(err instanceof OrderRejectedError ? err.detail.message : err instanceof Error ? err.message : String(err));
     } finally {
-      clearInterval(poll);
+      polling = false;
+      clearTimeout(pollTimer);
       setProgress(null);
       setLoading(false);
     }
