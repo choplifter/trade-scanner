@@ -60,7 +60,7 @@ export function ScreenerHelp({ open, onClose, strategy }: ScreenerHelpProps) {
           <dd>
             <strong>Watchlist</strong> screens the symbols on your watchlist (up to 60) — the question "is a name I
             follow worth writing today?". Add symbols in the Watchlist widget. <strong>Universe</strong> screens the whole
-            tradable market, narrowed first to the 40 most traded optionable names in the price band — the question
+            tradable market, narrowed first to the 100 most traded optionable names in the price band — the question
             "is there anything worth writing at all?". Both cost one option chain per symbol.
           </dd>
           <dt>2 · Strategy</dt>
@@ -375,7 +375,7 @@ export function ScreenerHelp({ open, onClose, strategy }: ScreenerHelpProps) {
           <dt>Universe / Watchlist</dt>
           <dd>
             Watchlist answers "is this name I follow worth it today". Universe answers "is there anything worth it at
-            all", over the most liquid few hundred optionable names. For the question you are usually asking, Universe
+            all", over the hundred most liquid optionable names. For the question you are usually asking, Universe
             is the honest one; Watchlist is for when you already have a name in mind.
           </dd>
         </dl>

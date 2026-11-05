@@ -161,6 +161,49 @@ def test_a_failed_call_answers_none_rather_than_raising():
     assert asyncio.run(calendar.next_earnings("AMD")) is None
 
 
+def test_a_failed_call_is_retried_after_minutes_not_after_a_day():
+    """A timeout cached for a day read, to the options screen, as "no report
+    before expiry" -- measured 2026-11-05 on 17 symbols of one screen."""
+    stub = _Stub({"Error Message": "busy"}, status=500)
+    clock = {"t": 0.0}
+    calendar = _calendar(stub, now=lambda: clock["t"])
+
+    async def ask():
+        return await calendar.next_earnings("AMD")
+
+    asyncio.run(ask())
+    clock["t"] = 60.0
+    asyncio.run(ask())
+    assert stub.calls == ["AMD"], "not a retry storm on a broken key"
+    clock["t"] = 6 * 60.0
+    asyncio.run(ask())
+    assert stub.calls == ["AMD", "AMD"]
+
+
+def test_a_burst_of_symbols_keeps_the_fetches_in_flight_bounded():
+    from app.market_data.earnings import MAX_CONCURRENT_FETCHES
+
+    state = {"now": 0, "peak": 0}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        state["now"] += 1
+        state["peak"] = max(state["peak"], state["now"])
+        await asyncio.sleep(0.01)
+        state["now"] -= 1
+        return httpx.Response(200, json=[{"date": "2026-10-28"}])
+
+    calendar = EarningsCalendar(
+        "key", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), today=lambda: TODAY
+    )
+
+    async def run():
+        return await asyncio.gather(*(calendar.next_earnings(f"S{i}") for i in range(40)))
+
+    results = asyncio.run(run())
+    assert all(r is not None for r in results)
+    assert 1 < state["peak"] <= MAX_CONCURRENT_FETCHES
+
+
 def test_without_an_fmp_key_nothing_is_requested():
     stub = _Stub([{"date": "2026-10-28"}])
     calendar = EarningsCalendar("", client=stub.client(), today=lambda: TODAY)

@@ -1407,7 +1407,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
       };
       setResult(
         await screenUnderlyings(
-          universe ? { ...bounds, scan_universe: true, limit: 40 } : { ...bounds, symbols: symbols.slice(0, 60) },
+          universe ? { ...bounds, scan_universe: true, limit: 100 } : { ...bounds, symbols: symbols.slice(0, 60) },
         ),
       );
       // A new run comes back in the server's own ranking; a sort chosen for
@@ -1442,14 +1442,14 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
               className="timeframe-button"
               aria-pressed={universe}
               onClick={() => !universe && toggleUniverse()}
-              title="The whole tradable market, narrowed first to the 40 most traded names in the price band -- for 'is there anything worth writing at all'."
+              title="The whole tradable market, narrowed first to the 100 most traded names in the price band -- for 'is there anything worth writing at all'."
             >
-              Universe · top 40 most traded
+              Universe · top 100 most traded
             </button>
           </span>
           <span className="order-hint">
             {universe
-              ? "the market's 40 most traded optionable names, picked fresh each run"
+              ? "the market's 100 most traded optionable names, picked fresh each run"
               : symbols.length === 0
                 ? "your watchlist is empty -- add symbols in the Watchlist widget, or scan the universe"
                 : "only the names you follow"}

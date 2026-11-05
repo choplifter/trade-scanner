@@ -39,6 +39,13 @@ _FMP_BASE = "https://financialmodelingprep.com/stable"
 # An earnings date is stable within a session; re-asking per suggestion
 # would spend the FMP quota on an answer that does not change.
 CACHE_TTL_SECONDS = 24 * 60 * 60
+# A failed call is kept only this long. A day of "nothing known" after a
+# timeout reads, to the options screen, as "no report before expiry".
+FAILED_TTL_SECONDS = 5 * 60
+# FMP fetches in flight at once. A universe screen asks for a few hundred
+# symbols together; unbounded, measured 2026-11-05, 16 of 100 new symbols
+# failed on a connect timeout.
+MAX_CONCURRENT_FETCHES = 8
 _TIMEOUT = httpx.Timeout(10.0)
 
 
@@ -120,6 +127,7 @@ class _Entry:
     dates: list[date]
     fetched_at: float
     on_date: date
+    failed: bool = False
 
 
 class EarningsCalendar:
@@ -149,6 +157,15 @@ class EarningsCalendar:
         self._client = client
         self._entries: dict[str, _Entry] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        # Made on first use, per event loop: a Semaphore binds to the loop
+        # that first waits on it (see app.fundamentals.cache).
+        self._gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+    def _semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._gate is None or self._gate[0] is not loop:
+            self._gate = (loop, asyncio.Semaphore(MAX_CONCURRENT_FETCHES))
+        return self._gate[1]
 
     @property
     def configured(self) -> bool:
@@ -172,17 +189,25 @@ class EarningsCalendar:
             entry = self._entries.get(symbol)
             # days_until is relative to the day it was computed, so an entry
             # from yesterday is wrong even inside the TTL.
-            if entry is not None and entry.on_date == today and self._now() - entry.fetched_at < self._ttl:
+            if (
+                entry is not None
+                and entry.on_date == today
+                and self._now() - entry.fetched_at < (self._ttl if not entry.failed else min(self._ttl, FAILED_TTL_SECONDS))
+            ):
                 return list(entry.dates)
 
-            if self._client is not None:
-                dates = await fetch_report_dates(self._client, self._api_key, symbol)
-            else:
-                async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-                    dates = await fetch_report_dates(client, self._api_key, symbol)
-            # A failed call is cached as "nothing known" like an empty answer:
-            # one broken key must not turn every suggestion into a retry.
-            self._entries[symbol] = _Entry(dates=list(dates or []), fetched_at=self._now(), on_date=today)
+            async with self._semaphore():
+                if self._client is not None:
+                    dates = await fetch_report_dates(self._client, self._api_key, symbol)
+                else:
+                    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                        dates = await fetch_report_dates(client, self._api_key, symbol)
+            # A failed call is cached as "nothing known" like an empty answer,
+            # so one broken key does not turn every suggestion into a retry --
+            # but only for minutes: a timeout is not a calendar.
+            self._entries[symbol] = _Entry(
+                dates=list(dates or []), fetched_at=self._now(), on_date=today, failed=dates is None
+            )
             return list(dates or [])
 
     async def next_earnings(self, symbol: str) -> EarningsDate | None:
