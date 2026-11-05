@@ -2,12 +2,14 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 
 from alpaca.data.requests import MarketMoversRequest, StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 from alpaca.trading.enums import AssetClass, AssetStatus, CorporateActionType
 from alpaca.trading.requests import GetAssetsRequest, GetCorporateAnnouncementsRequest
+from pydantic import ValidationError
 
 from app.alpaca.client import AlpacaClients
 from app.core.config import Settings
@@ -87,6 +89,36 @@ def _chunk(items: list[str], size: int) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+def _fetch_active_equity_assets(clients: AlpacaClients) -> list:
+    """Every active US equity, as the SDK's Asset objects -- or, when the
+    SDK refuses the list, as plain stand-ins with the same fields.
+
+    alpaca-py validates `exchange` against a closed enum, so one asset on a
+    venue the installed SDK has never heard of fails the whole list: from
+    2026-11 Alpaca reports listings on TXSE (the Texas Stock Exchange), and
+    every universe build since came back empty -- no scanner pool, and an
+    options screener with "nothing to screen". The raw list is read instead,
+    with the exchange kept as a string; a venue outside _ALLOWED_EXCHANGES is
+    dropped by the callers' own filter like OTC always was.
+    """
+    request = GetAssetsRequest(asset_class=AssetClass.US_EQUITY, status=AssetStatus.ACTIVE)
+    try:
+        return clients.trading.get_all_assets(request)
+    except ValidationError as exc:
+        logger.warning("Asset list failed SDK validation (%s) -- reading it raw", exc.errors()[0].get("msg"))
+    raw = clients.trading.get("/assets", request.to_request_fields())
+    return [
+        SimpleNamespace(
+            symbol=row.get("symbol") or "",
+            name=row.get("name"),
+            tradable=bool(row.get("tradable")),
+            shortable=bool(row.get("shortable")),
+            exchange=SimpleNamespace(value=row.get("exchange") or ""),
+        )
+        for row in raw or []
+    ]
+
+
 @dataclass(frozen=True)
 class SymbolSuggestion:
     symbol: str
@@ -114,10 +146,7 @@ async def list_active_equity_symbols(clients: AlpacaClients) -> list[SymbolSugge
     a ticker from memory alone is exactly what a search-as-you-type box is
     for.
     """
-    assets = await asyncio.to_thread(
-        clients.trading.get_all_assets,
-        GetAssetsRequest(asset_class=AssetClass.US_EQUITY, status=AssetStatus.ACTIVE),
-    )
+    assets = await asyncio.to_thread(_fetch_active_equity_assets, clients)
     return sorted(
         (
             SymbolSuggestion(symbol=a.symbol, name=a.name, exchange=a.exchange.value)
@@ -161,10 +190,7 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
     """
     # alpaca-py is a blocking/requests-based SDK -- offload to a thread so
     # this startup call doesn't stall the event loop for other requests.
-    assets = await asyncio.to_thread(
-        clients.trading.get_all_assets,
-        GetAssetsRequest(asset_class=AssetClass.US_EQUITY, status=AssetStatus.ACTIVE),
-    )
+    assets = await asyncio.to_thread(_fetch_active_equity_assets, clients)
 
     # One candidate list for both pools: ETFs are carried through the bar
     # pass and dropped from the scanner's pool at the end, so SPY and IWM

@@ -180,3 +180,46 @@ def test_a_span_of_twenty_sessions_is_asked_for():
     start = seen["start"]
     now = datetime.now(timezone.utc) if start.tzinfo else datetime.now(timezone.utc).replace(tzinfo=None)
     assert start < now - timedelta(days=28)
+
+
+def test_an_exchange_the_sdk_does_not_know_does_not_empty_both_pools():
+    """Measured 2026-11-02: Alpaca began listing assets on TXSE, alpaca-py's
+    exchange enum rejected the whole asset list, and every pool came back
+    empty -- the options screener answered "nothing to screen". The raw list
+    is read instead, and the unknown venue is dropped like OTC."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from app.alpaca.universe import list_active_equity_symbols
+
+    seen = {}
+
+    class _StrictTrading:
+        def get_all_assets(self, _request):
+            TypeAdapter(int).validate_python("TXSE")
+
+        def get(self, path, params):
+            seen["path"], seen["params"] = path, params
+            rows = [
+                {"symbol": s, "name": v[2], "tradable": True, "shortable": True, "exchange": "NASDAQ"}
+                for s, v in BOARD.items()
+            ]
+            return rows + [{"symbol": "TEXA", "name": "Texas Co", "tradable": True, "exchange": "TXSE"}]
+
+    class _StrictClients(_Clients):
+        trading = _StrictTrading()
+
+    try:
+        _StrictTrading().get_all_assets(None)
+    except ValidationError:
+        pass
+    else:  # pragma: no cover - the fake must fail the way the SDK does
+        raise AssertionError("the fake SDK call should raise")
+
+    pools = asyncio.run(build_universes(_StrictClients(), _settings()))
+    assert "MU" in pools.options and "SPY" in pools.options
+    assert seen["path"] == "/assets"
+    assert seen["params"]["status"] == "active" and seen["params"]["asset_class"] == "us_equity"
+    assert "TEXA" not in pools.options
+
+    suggestions = asyncio.run(list_active_equity_symbols(_StrictClients()))
+    assert {s.symbol for s in suggestions} == set(BOARD)
