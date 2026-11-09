@@ -104,11 +104,19 @@ export interface ScreenProgress {
   done: number;
   total: number;
   finished: boolean;
+  /** Stopped through cancelScreen; its POST answers 409. */
+  interrupted?: boolean;
   elapsed_seconds: number;
 }
 
 export function getScreenProgress(progressId: string): Promise<ScreenProgress> {
   return getJson<ScreenProgress>(`/trading/options/screen/progress/${encodeURIComponent(progressId)}`);
+}
+
+/** Interrupt the scan running under `progressId`: the backend cancels it and
+ * the screenUnderlyings call it belongs to rejects ("Scan interrupted"). */
+export function cancelScreen(progressId: string): Promise<{ interrupted: string }> {
+  return send<{ interrupted: string }>("POST", `/trading/options/screen/cancel/${encodeURIComponent(progressId)}`);
 }
 
 /** Closed option spreads for one calendar range (day | week | month | all). */

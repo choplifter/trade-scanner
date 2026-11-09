@@ -7,6 +7,7 @@ Same error convention as app.routers.trading: a TradingError is a 422 with
 {code, message, field}; anything else is a 502.
 """
 
+import asyncio
 import logging
 from datetime import date, datetime, timezone
 
@@ -669,6 +670,15 @@ async def screen_progress(progress_id: str) -> dict:
     return found
 
 
+@router.post("/screen/cancel/{progress_id}")
+async def screen_cancel(progress_id: str) -> dict:
+    """Interrupt the screen started with this `progress_id`: its task is
+    cancelled, chain fetches and all, and its POST answers 409."""
+    if not (ScreenProgress.valid(progress_id) and _SCREEN_PROGRESS.interrupt(progress_id)):
+        raise HTTPException(status_code=404, detail="No screen running under that id")
+    return {"interrupted": progress_id}
+
+
 @router.post("/screen")
 async def screen(
     body: ScreenRequest,
@@ -687,7 +697,8 @@ async def screen(
     if tracked:
         _SCREEN_PROGRESS.start(progress_id)
     try:
-        result = await screen_underlyings(
+        # A task of its own, so POST /screen/cancel/{id} can cancel it.
+        task = asyncio.create_task(screen_underlyings(
             service,
             request.app.state.alpaca_clients,
             body,
@@ -701,7 +712,17 @@ async def screen(
             progress=(lambda phase, done, total: _SCREEN_PROGRESS.update(progress_id, phase, done, total))
             if tracked
             else None,
-        )
+        ))
+        if tracked:
+            _SCREEN_PROGRESS.attach(progress_id, task)
+        try:
+            result = await task
+        except asyncio.CancelledError:
+            # Interrupted by the reader: answered, not re-raised. Any other
+            # cancellation (the client went away, shutdown) carries on up.
+            if tracked and task.cancelled() and _SCREEN_PROGRESS.interrupted(progress_id):
+                raise HTTPException(status_code=409, detail="Scan interrupted") from None
+            raise
     except TradingError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except HTTPException:

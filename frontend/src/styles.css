@@ -6976,3 +6976,8 @@ td.chain-side.chain-stale {
   max-height: none;
   resize: none;
 }
+
+.scan-progress .scan-stop {
+  padding: 2px 10px;
+  font-size: 12px;
+}

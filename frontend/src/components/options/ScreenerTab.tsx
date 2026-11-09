@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BarchartImportPanel } from "./BarchartImportPanel";
 import { NATENBERG, withBook } from "./bookRefs";
 
 import { OrderRejectedError } from "../../api/http";
-import { getScreenProgress, latestScreen, screenUnderlyings, type ScreenProgress } from "../../api/options";
+import { cancelScreen, getScreenProgress, latestScreen, screenUnderlyings, type ScreenProgress } from "../../api/options";
 import { getStored, setStored } from "../../api/prefs";
 import { useWatchlist } from "../../hooks/useWatchlist";
 import type {
@@ -1182,6 +1182,9 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
   const [loading, setLoading] = useState(false);
   // How far the running scan has got, polled while it runs.
   const [progress, setProgress] = useState<ScreenProgress | null>(null);
+  // The running scan's id, for the Stop button; `stopping` once it was pressed.
+  const runningIdRef = useRef<string | null>(null);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   // Which rows have their other candidates unfolded.
@@ -1391,6 +1394,8 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
     setLoading(true);
     setError(null);
     const progressId = newProgressId();
+    runningIdRef.current = progressId;
+    setStopping(false);
     setProgress({ phase: "starting", done: 0, total: 0, finished: false, elapsed_seconds: 0 });
     // Asked again a second after each answer, not on a fixed beat: a scan
     // keeps the backend busy, and a fixed beat stacks unanswered polls.
@@ -1434,13 +1439,26 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
       // the last one should not quietly govern this one.
       setSort({ by: null, desc: true });
     } catch (err: unknown) {
-      setError(err instanceof OrderRejectedError ? err.detail.message : err instanceof Error ? err.message : String(err));
+      // Stopped on purpose: the last table stays and nothing is an error.
+      if (!(err instanceof Error && err.message === "Scan interrupted")) {
+        setError(err instanceof OrderRejectedError ? err.detail.message : err instanceof Error ? err.message : String(err));
+      }
     } finally {
       polling = false;
       clearTimeout(pollTimer);
+      runningIdRef.current = null;
+      setStopping(false);
       setProgress(null);
       setLoading(false);
     }
+  };
+
+  const stop = () => {
+    const id = runningIdRef.current;
+    if (!id || stopping) return;
+    setStopping(true);
+    // A 404 means it finished meanwhile; the run's own answer settles the UI.
+    cancelScreen(id).catch(() => setStopping(false));
   };
 
   return (
@@ -1664,7 +1682,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
           </button>
         </div>
       </div>
-      {loading && progress && <ScanProgress progress={progress} />}
+      {loading && progress && <ScanProgress progress={progress} stopping={stopping} onStop={stop} />}
       <ScreenerHelp open={helpOpen} onClose={() => setHelpOpen(false)} strategy={strategy} />
 
       {!result && !loading && (
@@ -2221,7 +2239,15 @@ function newProgressId(): string {
 
 /** The running scan: daily bars first (one batched call), then a chain per
  * symbol -- the part that takes the time, so it carries the bar. */
-function ScanProgress({ progress }: { progress: ScreenProgress }) {
+function ScanProgress({
+  progress,
+  stopping,
+  onStop,
+}: {
+  progress: ScreenProgress;
+  stopping: boolean;
+  onStop: () => void;
+}) {
   const { phase, done, total, elapsed_seconds: elapsed } = progress;
   const share = phase === "chains" && total > 0 ? 0.05 + 0.95 * (done / total) : phase === "bars" ? 0.03 : 0;
   // Only once a few chains are in: the first ones say little about the rest.
@@ -2240,6 +2266,15 @@ function ScanProgress({ progress }: { progress: ScreenProgress }) {
       <span className="scan-progress-label">
         {label} · {Math.round(elapsed)} s{left != null ? ` · about ${left} s left` : ""}
       </span>
+      <button
+        type="button"
+        className="timeframe-button scan-stop"
+        onClick={onStop}
+        disabled={stopping}
+        title="Interrupt this scan; the last table stays"
+      >
+        {stopping ? "Stopping…" : "Stop"}
+      </button>
     </div>
   );
 }

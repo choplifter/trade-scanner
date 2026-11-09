@@ -9,6 +9,7 @@ finished entry is kept just long enough for the last poll to see it.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from dataclasses import dataclass, field
@@ -29,7 +30,9 @@ class Progress:
     done: int = 0
     total: int = 0
     finished: bool = False
+    interrupted: bool = False
     updated: float = field(default=0.0)
+    task: asyncio.Task | None = field(default=None, repr=False)
 
     def to_dict(self, now: float) -> dict:
         return {
@@ -37,6 +40,7 @@ class Progress:
             "done": self.done,
             "total": self.total,
             "finished": self.finished,
+            "interrupted": self.interrupted,
             "elapsed_seconds": round(now - self.started, 1),
         }
 
@@ -61,10 +65,31 @@ class ScreenProgress:
             return
         entry.phase, entry.done, entry.total, entry.updated = phase, done, total, self._now()
 
+    def attach(self, progress_id: str, task: asyncio.Task) -> None:
+        """The task running this screen -- what an interrupt cancels."""
+        entry = self._entries.get(progress_id)
+        if entry is not None:
+            entry.task = task
+
+    def interrupt(self, progress_id: str) -> bool:
+        """Cancel the running screen. False when there is none under this id
+        (unknown, already finished, or already interrupted)."""
+        entry = self._entries.get(progress_id)
+        if entry is None or entry.finished or entry.interrupted:
+            return False
+        entry.interrupted, entry.updated = True, self._now()
+        if entry.task is not None and not entry.task.done():
+            entry.task.cancel()
+        return True
+
+    def interrupted(self, progress_id: str) -> bool:
+        entry = self._entries.get(progress_id)
+        return entry is not None and entry.interrupted
+
     def finish(self, progress_id: str) -> None:
         entry = self._entries.get(progress_id)
         if entry is not None:
-            entry.finished, entry.updated = True, self._now()
+            entry.finished, entry.updated, entry.task = True, self._now(), None
 
     def get(self, progress_id: str) -> dict | None:
         entry = self._entries.get(progress_id)

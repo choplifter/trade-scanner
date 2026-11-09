@@ -19,6 +19,7 @@ def test_a_poll_sees_the_phase_the_count_and_the_end():
         "done": 37,
         "total": 100,
         "finished": False,
+        "interrupted": False,
         "elapsed_seconds": 12.5,
     }
     store.finish("a1b2c3d4-0000")
@@ -96,3 +97,57 @@ def test_a_progress_callback_that_fails_does_not_fail_the_screen():
     finally:
         bars_module.get_daily_bars_multi = original
     assert len(body["rows"]) == 1
+
+
+def test_an_interrupt_cancels_the_task_once_and_is_refused_after_the_end():
+    async def go():
+        store = ScreenProgress()
+        store.start("scan-interrupt-1")
+        task = asyncio.create_task(asyncio.sleep(60))
+        store.attach("scan-interrupt-1", task)
+        assert store.interrupt("scan-interrupt-1") is True
+        assert store.interrupt("scan-interrupt-1") is False
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert task.cancelled()
+        assert store.get("scan-interrupt-1")["interrupted"] is True
+        store.finish("scan-interrupt-1")
+        assert store.interrupt("scan-interrupt-1") is False
+        assert store.interrupt("never-started-1") is False
+
+    asyncio.run(go())
+
+
+def test_the_screen_endpoint_answers_409_when_interrupted(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    import app.routers.trading_options as routes
+
+    started = asyncio.Event()
+
+    async def slow_screen(*_args, **_kwargs):
+        started.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(routes, "screen_underlyings", slow_screen)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(alpaca_clients=None)))
+
+    async def go():
+        running = asyncio.create_task(
+            routes.screen(ScreenRequest(symbols=["A"]), request, object(), progress_id="scan-endpoint-1")
+        )
+        await started.wait()
+        assert await routes.screen_cancel("scan-endpoint-1") == {"interrupted": "scan-endpoint-1"}
+        with pytest.raises(HTTPException) as caught:
+            await running
+        assert caught.value.status_code == 409
+        # Finished now: a second interrupt finds nothing to stop.
+        with pytest.raises(HTTPException) as again:
+            await routes.screen_cancel("scan-endpoint-1")
+        assert again.value.status_code == 404
+
+    asyncio.run(go())
