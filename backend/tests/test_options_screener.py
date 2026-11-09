@@ -5,7 +5,7 @@ numbers in the assertions are the ones a reader can check."""
 import asyncio
 import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -1509,3 +1509,22 @@ def test_iv_rank_and_iv_vs_rv_are_reported_but_not_judged_on_a_same_day_expiry()
     ratio38 = next(c for c in _criteria(month, req, today) if c.key == "iv_vs_rv")
     assert ratio0.passed is None and "same-day" in ratio0.detail
     assert ratio38.passed is False
+
+
+def test_the_expected_move_is_the_atm_straddle_to_the_1600_close():
+    from dataclasses import replace
+
+    from app.options.screener import expected_move_of
+    from app.services.market_clock import ET
+
+    # 10:00 ET on a same-day expiry: six hours to the close.
+    now = datetime(TODAY.year, TODAY.month, TODAY.day, 10, 0, tzinfo=ET)
+    em = expected_move_of(replace(_chain(spot=100.0), expiry=TODAY), now=now)
+    assert em["strike"] == 100.0
+    assert em["move"] == 6.0, "call mid 3 + put mid 3 at the 100 strike"
+    assert em["pct"] == 0.06
+    assert (em["low"], em["high"]) == (94.0, 106.0)
+    assert em["hours_left"] == 6.0
+    # Nothing quoted on both sides: no move rather than a guess.
+    bare = replace(_chain(spot=100.0), rows=[replace(r, put=None) for r in _chain(spot=100.0).rows])
+    assert expected_move_of(bare, now=now) is None

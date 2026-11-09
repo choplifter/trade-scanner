@@ -209,6 +209,7 @@ const SORTS: Record<string, (r: ScreenRow) => number | string | null> = {
   IV: (r) => r.atm_iv,
   RV: (r) => r.realised_vol,
   "IV/RV": (r) => r.iv_rv_ratio,
+  EM: (r) => r.expected_move?.pct ?? null,
   "IV rank": (r) => r.iv_rank,
   Cone: (r) => r.cone_pct,
   OI: (r) => r.open_interest,
@@ -1921,6 +1922,12 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
                     <Th label="RV" title="Close-to-close volatility of the last 20 sessions, annualised." sort={sort} onSort={onSort} />
                   </>
                 )}
+                <Th
+                  label="EM"
+                  title="Expected move: what the at-the-money straddle prices as the move to the expiry's 16:00 ET close -- for a 0DTE, the rest of today. In dollars (±) and as a share of spot; sorted by the share. Hover a cell for the band and the hours left."
+                  sort={sort}
+                  onSort={onSort}
+                />
                 <Th label="IV/RV" title="Implied over realised. Above 1.2 the premium is rich, below 0.95 it is cheap." sort={sort} onSort={onSort} />
                 <Th label="IV rank" title="Where today's IV sits in this symbol's own recorded range. Needs 20 sessions." sort={sort} onSort={onSort} />
                 {allColumns && (
@@ -2058,6 +2065,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
                         <td>{pct(row.realised_vol)}</td>
                       </>
                     )}
+                    <ExpectedMoveCell row={row} />
                     <td
                       className={row.dte === 0 ? undefined : toneClass(sideTone(ratioTone(row.iv_rv_ratio), selling))}
                       title={
@@ -2227,6 +2235,24 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
         <BarchartImportPanel onSelectSymbol={onSelectSymbol} />
       </div>
     </div>
+  );
+}
+
+/** The straddle's move to 16:00 ET on the screened expiry. A 0DTE says how
+ * many hours that is: the same dollars mean more at 15:30 than at 10:00. */
+function ExpectedMoveCell({ row }: { row: ScreenRow }) {
+  const em = row.expected_move;
+  if (!em) return <td title="No strike quoted on both sides near spot.">—</td>;
+  const h = Math.floor(em.hours_left);
+  const m = Math.round((em.hours_left - h) * 60);
+  const until = row.dte === 0 ? `the 16:00 ET close (${h > 0 ? `${h}h ` : ""}${m}m left)` : `the ${row.expiry ? formatExpiry(row.expiry) : "expiry"} close`;
+  return (
+    <td
+      title={`Expected move to ${until}: the ${em.strike} straddle's mid, ±${em.move.toFixed(2)} (${(em.pct * 100).toFixed(2)} % of spot). Band ${em.low.toFixed(2)} – ${em.high.toFixed(2)}; one sigma (68 %) ±${em.one_sigma.toFixed(2)}.`}
+    >
+      ±{em.move.toFixed(2)} <span className="screen-ref">{(em.pct * 100).toFixed(1)} %</span>
+      {row.dte === 0 && <span className="screen-ref"> · {h > 0 ? `${h}h` : `${m}m`}</span>}
+    </td>
   );
 }
 

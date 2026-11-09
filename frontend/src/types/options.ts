@@ -1095,6 +1095,17 @@ export interface ScreenRow {
   spot: number | null;
   atm_iv: number | null;
   realised_vol: number | null;
+  /** The ATM straddle's move to the expiry's 16:00 ET close (for a 0DTE, the
+   * rest of today): dollars, share of spot, the band, and the hours left. */
+  expected_move?: {
+    move: number;
+    pct: number;
+    one_sigma: number;
+    low: number;
+    high: number;
+    strike: number;
+    hours_left: number;
+  } | null;
   /** The volatility expected over the expiry's life (20-session blended
    * toward the past year's). */
   forecast_vol?: number | null;

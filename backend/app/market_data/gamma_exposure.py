@@ -395,6 +395,15 @@ def compute_expected_move(spot: float, expiry: date, rows: list[OptionRow], now:
         if mid is None:
             continue
         (calls if row.is_call else puts)[row.strike] = mid
+    return expected_move_from_mids(spot, expiry, calls, puts, now)
+
+
+def expected_move_from_mids(
+    spot: float, expiry: date, calls: dict[float, float], puts: dict[float, float], now: datetime
+) -> ExpectedMove | None:
+    """compute_expected_move on mids already in hand (strike -> mid per
+    side) -- what the screener's chain gives it. None when no strike is
+    quoted on both sides."""
     both = sorted(set(calls) & set(puts), key=lambda k: (abs(k - spot), k))
     if not both:
         return None

@@ -421,6 +421,9 @@ class Row:
     ref_dte: int | None = None
     ref_iv: float | None = None
     iv_rv_ratio: float | None = None
+    # The ATM straddle's move to the expiry's 16:00 ET close -- for a 0DTE,
+    # the rest of today (see expected_move_of).
+    expected_move: dict | None = None
     iv_rank: float | None = None
     iv_rank_samples: int = 0
     # Where the judged IV sits among the realised vols of past spells as
@@ -512,6 +515,7 @@ class Row:
             "ref_dte": self.ref_dte,
             "ref_iv": None if self.ref_iv is None else round(self.ref_iv, 4),
             "iv_rv_ratio": None if self.iv_rv_ratio is None else round(self.iv_rv_ratio, 3),
+            "expected_move": self.expected_move,
             "iv_rank": self.iv_rank,
             "iv_rank_samples": self.iv_rank_samples,
             "cone_pct": self.cone_pct,
@@ -730,6 +734,34 @@ def is_monthly(expiry: date) -> bool:
     a weekly and merely loses its preference -- it is not excluded.
     """
     return expiry.weekday() == 4 and 15 <= expiry.day <= 21
+
+
+def expected_move_of(chain: Chain, now: datetime | None = None) -> dict | None:
+    """What the chain's ATM straddle prices as the move to the expiry's
+    16:00 ET close (app.market_data.gamma_exposure.compute_expected_move,
+    the chart's EM lines): in dollars, as a share of spot, and the band.
+    For a 0DTE it is the rest of today, so the hours left travel with it --
+    the same dollars mean something else at 10:00 than at 15:30."""
+    from app.market_data.gamma_exposure import expected_move_from_mids
+
+    if not chain.spot or chain.spot <= 0:
+        return None
+    now = now or datetime.now(ET)
+    calls = {r.strike: r.call.mid for r in chain.rows if r.call is not None and r.call.mid}
+    puts = {r.strike: r.put.mid for r in chain.rows if r.put is not None and r.put.mid}
+    em = expected_move_from_mids(chain.spot, chain.expiry, calls, puts, now)
+    if em is None:
+        return None
+    hours = years_between(now, chain.expiry) * 365 * 24
+    return {
+        "move": em.move,
+        "pct": round(em.move / chain.spot, 5),
+        "one_sigma": em.one_sigma,
+        "low": em.low,
+        "high": em.high,
+        "strike": em.strike,
+        "hours_left": round(max(hours, 0.0), 2),
+    }
 
 
 def _years_left(expiry: date) -> float:
@@ -1175,6 +1207,7 @@ async def _priced(
     volumes = [q.volume for r in chain.rows for q in (r.call, r.put) if q is not None and q.volume is not None]
     row.option_volume = sum(volumes) if volumes else None
     row.atm_iv = atm_iv_of(chain.rows, chain.spot)
+    row.expected_move = expected_move_of(chain)
     judged = await _judged_iv(service, symbol, row, listed, today)
     if judged and row.realised_vol:
         row.iv_rv_ratio = judged / row.realised_vol
