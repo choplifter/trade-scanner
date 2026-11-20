@@ -330,6 +330,20 @@ export function ScreenerHelp({ open, onClose, strategy }: ScreenerHelpProps) {
             margin reads the other way (the forecast over the breakeven vol), loss : gain up to 1.5. Each note in the
             preset menu says why.
           </dd>
+          {strategy === "debit_spread" && (
+            <>
+              <dt>★ Bear put (cheap vol) · Bear put breakdown · Bear put hedge</dt>
+              <dd>
+                The bear put side of the debit spread, three ways. Cheap vol, 30–45 DTE: the bull call's mirror — long
+                at 35–50 delta, the forecast 3+ points over the breakeven vol, loss : gain up to 1.5; cheap put vol is
+                rarer than cheap call vol, since puts carry the skew. Breakdown, 14–21 DTE: a fall already under way
+                (a broken support, negative dealer gamma) — long at 40–55 delta, loss : gain up to 1.2, margin 2+.
+                Hedge, 45–60 DTE on SPY, QQQ, IWM: cover for a long book — long at 25–35 delta, loss : gain up to 0.5
+                (at most a third of the width paid), margin 0+ so the cover is not bought dear. In each, the skew makes
+                the put sold below the rich leg, which is what keeps the debit down.
+              </dd>
+            </>
+          )}
         </dl>
 
         <h3>Show only</h3>

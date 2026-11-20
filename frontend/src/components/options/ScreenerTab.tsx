@@ -833,6 +833,95 @@ export const BUILT_IN_PRESETS: ScreenPreset[] = [
       earningsOk: "1",
     },
   },
+  {
+    name: "Bot gems · Bear put (cheap vol) 30–45 DTE",
+    builtIn: true,
+    note:
+      "The bull call's mirror for a fall: a put bought at 35-50 delta and one sold further down, when implied " +
+      "volatility is cheap -- the forecast at least 3 points over the breakeven vol (BE margin reads for the buyer). " +
+      "Puts carry the skew, so cheap put vol is rarer than cheap call vol; the same skew makes the put sold below " +
+      "the richer leg, which lowers the debit. Loss : gain up to 1.5 keeps the payout worth the price. A view on " +
+      "direction as well as on volatility, and the market's upward drift works against it. Natural pricing, no " +
+      "earnings inside -- a report props the volatility up and collapses it the day after.",
+    strategy: "debit_spread",
+    side: "put",
+    dteMin: "30",
+    dteMax: "45",
+    deltaMin: "0.35",
+    deltaMax: "0.50",
+    minOi: "5000",
+    wingPoints: "",
+    maxSpread: "10",
+    earnings: "avoid",
+    priceAt: "natural",
+    twoExpiries: false,
+    filters: {
+      ...NO_FILTERS,
+      maxLossGain: "1.5",
+      minMargin: "3",
+      earningsOk: "1",
+    },
+  },
+  {
+    name: "Bot gems · Bear put breakdown 14–21 DTE",
+    builtIn: true,
+    note:
+      "A shorter bet on a fall already under way -- a break of support, a failed rally, a negative dealer-gamma " +
+      "regime (see GEX), where moves extend rather than revert. The long put sits nearer the money, at 40-55 delta, " +
+      "so the spread pays on the move the chart already shows rather than on a crash; two to three weeks give it room " +
+      "without paying for months. Loss : gain up to 1.2 (a near-the-money debit runs about 1 : 1), the forecast at " +
+      "least 2 points over the breakeven vol, a little looser than the 30-45 day bar because the view, not the vol, " +
+      "carries this one. Natural pricing, no earnings inside. Not in the screen: the trigger is the break, so screen " +
+      "the names that just made it, and close it when the level is reclaimed.",
+    strategy: "debit_spread",
+    side: "put",
+    dteMin: "14",
+    dteMax: "21",
+    deltaMin: "0.40",
+    deltaMax: "0.55",
+    minOi: "5000",
+    wingPoints: "",
+    maxSpread: "10",
+    earnings: "avoid",
+    priceAt: "natural",
+    twoExpiries: false,
+    filters: {
+      ...NO_FILTERS,
+      maxLossGain: "1.2",
+      minMargin: "2",
+      earningsOk: "1",
+    },
+  },
+  {
+    name: "Bot gems · Bear put hedge 45–60 DTE",
+    builtIn: true,
+    note:
+      "Protection rather than a bet: a put spread on the index under a long book -- run it on a watchlist of SPY, " +
+      "QQQ, IWM. The long put out of the money at 25-35 delta, one sold further down: the skew makes that lower put " +
+      "the dear one, so selling it pays for much of the cover. 45-60 days so the hedge does not decay away in a " +
+      "quiet fortnight. Loss : gain up to 0.5 -- pay at most a third of the width, the price of cover worth having. " +
+      "Insurance usually costs more than the forecast says it is worth, so the margin asked for is only that the " +
+      "breakeven vol sits no higher than the forecast (BE margin 0+): cover bought when it is not dear. Natural " +
+      "pricing; ETFs report no earnings, the rule stays on avoid for single names.",
+    strategy: "debit_spread",
+    side: "put",
+    dteMin: "45",
+    dteMax: "60",
+    deltaMin: "0.25",
+    deltaMax: "0.35",
+    minOi: "5000",
+    wingPoints: "",
+    maxSpread: "10",
+    earnings: "avoid",
+    priceAt: "natural",
+    twoExpiries: false,
+    filters: {
+      ...NO_FILTERS,
+      maxLossGain: "0.5",
+      minMargin: "0",
+      earningsOk: "1",
+    },
+  },
 ];
 
 const PRESETS_KEY = "screener.presets";

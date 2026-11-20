@@ -102,11 +102,35 @@ describe("presets for every visible strategy", () => {
   it("ships at least one preset per strategy on the bar, each with a note", async () => {
     const { BUILT_IN_PRESETS } = await import("./ScreenerTab");
     const covered = new Set(BUILT_IN_PRESETS.map((p) => `${p.strategy}:${p.strategy.endsWith("spread") ? p.side : ""}`));
-    for (const key of ["cash_secured_put:", "covered_call:", "credit_spread:put", "credit_spread:call", "iron_condor:", "debit_spread:call"]) {
+    for (const key of ["cash_secured_put:", "covered_call:", "credit_spread:put", "credit_spread:call", "iron_condor:", "debit_spread:call", "debit_spread:put"]) {
       expect(covered.has(key)).toBe(true);
     }
     expect(BUILT_IN_PRESETS.every((p) => (p.note ?? "").length > 40)).toBe(true);
     expect(new Set(BUILT_IN_PRESETS.map((p) => p.name)).size).toBe(BUILT_IN_PRESETS.length);
+  });
+});
+
+describe("the bear put presets", () => {
+  it("ship three, each judged as a buyer's debit", async () => {
+    const { BUILT_IN_PRESETS, passesFilters: pass } = await import("./ScreenerTab");
+    const bears = BUILT_IN_PRESETS.filter((p) => p.strategy === "debit_spread" && p.side === "put");
+    expect(bears.map((p) => p.name)).toEqual([
+      "Bot gems · Bear put (cheap vol) 30–45 DTE",
+      "Bot gems · Bear put breakdown 14–21 DTE",
+      "Bot gems · Bear put hedge 45–60 DTE",
+    ]);
+    for (const p of bears) {
+      expect(p.priceAt).toBe("natural");
+      expect(Number(p.deltaMin)).toBeLessThan(Number(p.deltaMax));
+      expect(Number(p.dteMin)).toBeLessThanOrEqual(Number(p.dteMax));
+    }
+    // A hedge at 25-35 delta paying 1.20 on a 5-wide: 1.20 : 3.80 = 0.32,
+    // its breakeven vol 1 point under the forecast -- kept as a buyer.
+    const hedge = bears[2];
+    const debit = { ...pltr, max_loss: -120, max_profit: 380, risk_reward: 0.32, breakeven_vol: 0.2 };
+    const ctx = { forecast: 0.21, ivRv: 1, buyer: true };
+    expect(pass(debit, hedge.filters, ctx)).toBe(true);
+    expect(pass({ ...debit, breakeven_vol: 0.23 }, hedge.filters, ctx)).toBe(false); // cover bought dear
   });
 });
 
