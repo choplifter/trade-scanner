@@ -172,6 +172,7 @@ function skippedLine(skipped: { total: number; scored: number; reasons: Record<s
     under_min_width: "too narrow to be worth the quotes",
     over_max_loss: "over max loss",
     non_positive_return: "lose at the target",
+    thin_credit: "credit under 1/15 of the risk",
     no_market: "no market",
     no_iv: "no IV",
     wrong_way_market: "quoted the wrong way",

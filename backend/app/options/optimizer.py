@@ -67,6 +67,14 @@ MIN_RISK = 5.0
 # nothing is dropped. Legs of different expiries are exempt -- a calendar's
 # strikes are the same by construction.
 MIN_WIDTH_PCT = 0.005
+# The most a defined-risk credit spread may put up per dollar it takes in:
+# the screener's own LG <= 15 (credit at least 1/15 of the max loss).
+# Without it Max Chance ranks a 0DTE bull put twenty points under the spot
+# first -- a 0.01 credit, the minimum tick, against 399 of risk, a 99.6 %
+# chance of a dollar. A cash-secured put is not judged on it: its risk is
+# the whole strike, so every one would fail.
+MAX_LOSS_TO_GAIN = 15.0
+LOSS_TO_GAIN_STRATEGIES = frozenset({"bull_put", "bear_call", "iron_condor", "iron_butterfly"})
 # How wide a vertical may be. Counted in strikes it cannot travel: three
 # strikes is 3 dollars on a name with dollar strikes and 15 on one with
 # five-dollar strikes, and neither number has anything to do with how far
@@ -152,6 +160,7 @@ SkipReason = Literal[
     "over_budget",
     "over_max_loss",
     "non_positive_return",
+    "thin_credit",
     "candidate_cap",
     "strategy_cap",
 ]
@@ -903,8 +912,12 @@ def filter_and_rank(
     preference: float = 0.0,
     min_risk: float = MIN_RISK,
     min_width: float = 0.0,
+    max_loss_to_gain: float | None = MAX_LOSS_TO_GAIN,
 ) -> tuple[list[Candidate], dict[str, int]]:
     """The best `top_k`, with the drop reasons counted.
+
+    A defined-risk credit spread that puts up more than `max_loss_to_gain`
+    per dollar of credit is out (see MAX_LOSS_TO_GAIN); None turns it off.
 
     `budget` caps what the account puts up per position, `min_risk` floors
     it (see MIN_RISK); `min_width` floors the distance between a
@@ -939,6 +952,11 @@ def filter_and_rank(
         if cand.pnl_min <= 0:
             drop("non_positive_return")
             continue
+        if max_loss_to_gain is not None and cand.strategy in LOSS_TO_GAIN_STRATEGIES:
+            gain = cand.max_profit or 0.0
+            if gain <= 0 or cand.risk / gain > max_loss_to_gain:
+                drop("thin_credit")
+                continue
         kept.append(cand)
 
     scores = rank_score(kept, preference)

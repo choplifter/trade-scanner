@@ -22,6 +22,7 @@ const CHEAP_RATIO = 0.85;
  * Optimizer tab's skipped line uses. */
 const SKIP_REASONS: Record<string, string> = {
   non_positive_return: "lose at the target",
+  thin_credit: "credit under 1/15 of the risk",
   under_min_risk: "under $5 of risk",
   over_budget: "over budget",
   over_max_loss: "over max loss",

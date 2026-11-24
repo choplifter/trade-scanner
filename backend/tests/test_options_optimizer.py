@@ -447,3 +447,27 @@ def test_a_structure_priced_at_its_own_fair_value_has_an_ev_of_about_zero():
     assert expected_value(legs, -fair, _horizon(NEAR), SPOT, IV, years, cost=12.0) == pytest.approx(ev - 12.0, abs=0.01)
     # Selling it for less than it is worth is a negative expectation.
     assert expected_value(legs, -(fair - 0.30), _horizon(NEAR), SPOT, IV, years) == pytest.approx(ev - 30.0, abs=1.0)
+
+
+def test_a_credit_spread_paying_under_a_fifteenth_of_its_risk_is_dropped():
+    """The screener's LG <= 15 holds here too: a 0DTE bull put twenty points
+    out at a 0.01 credit has the best chance on the board and is no trade.
+    A debit structure is not judged on it."""
+    from dataclasses import replace
+
+    from app.options.optimizer import MAX_LOSS_TO_GAIN
+
+    rows = {NEAR: _rows(NEAR)}
+    _raws, cands, _skipped = _priced(rows, Target(low=104.0, high=104.0), _horizon(NEAR), ["bull_put", "bull_call"])
+    put = next(c for c in cands if c.strategy == "bull_put")
+    call = next(c for c in cands if c.strategy == "bull_call")
+    thin = replace(put, max_profit=put.risk / (MAX_LOSS_TO_GAIN + 5))
+    fair = replace(put, max_profit=put.risk / (MAX_LOSS_TO_GAIN - 5))
+    dear_call = replace(call, max_profit=call.risk / 40)
+
+    kept, drops = filter_and_rank([thin, fair, dear_call], top_k=10, per_strategy_cap=10, preference=1.0)
+    assert thin not in kept and drops["thin_credit"] == 1
+    assert fair in kept and dear_call in kept
+    # Turned off, the thin one is back.
+    kept_all, _ = filter_and_rank([thin], top_k=10, preference=1.0, max_loss_to_gain=None)
+    assert kept_all == [thin]
