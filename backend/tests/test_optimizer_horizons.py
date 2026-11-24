@@ -53,8 +53,26 @@ def test_a_thin_board_answers_with_what_it_has():
     assert [(e - TODAY).days for e in picked] == [20, 60]
 
 
-def test_an_expiry_today_is_not_a_horizon():
+def test_an_expiry_today_is_not_a_horizon_unless_asked_for():
+    """A week's distance never lands on this afternoon's contract, even on
+    a board where today is the nearest listed expiry to seven days."""
     assert sweep_horizons(_infos(TODAY, TODAY + timedelta(days=30)), TODAY) == [TODAY + timedelta(days=30)]
+
+
+def test_a_distance_of_zero_asks_for_todays_expiry_before_the_close():
+    from datetime import datetime, time, timezone
+
+    from app.options.optimize import ET
+
+    board = _infos(TODAY, *[TODAY + timedelta(days=d) for d in (1, 8, 16)])
+    morning = datetime.combine(TODAY, time(11, 0), tzinfo=ET).astimezone(timezone.utc)
+    picked = sweep_horizons(board, TODAY, (0, 7, 14), morning)
+    assert [(e - TODAY).days for e in picked] == [0, 8, 16]
+    # After the bell it has settled: the 0 is dropped, not moved onto tomorrow.
+    evening = datetime.combine(TODAY, time(16, 30), tzinfo=ET).astimezone(timezone.utc)
+    assert [(e - TODAY).days for e in sweep_horizons(board, TODAY, (0, 7, 14), evening)] == [8, 16]
+    # A board without a same-day expiry answers with the rest.
+    assert [(e - TODAY).days for e in sweep_horizons(board[1:], TODAY, (0, 7), morning)] == [8]
 
 
 # --- the target travels as implied moves ------------------------------------

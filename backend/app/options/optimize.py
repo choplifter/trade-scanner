@@ -867,12 +867,25 @@ SWEEP_DTES: tuple[int, ...] = (7, 14, 30, 45, 90)
 SWEEP_TOP_N = 3
 
 
-def sweep_horizons(infos: list[ExpiryInfo], today: date, dtes: tuple[int, ...] = SWEEP_DTES) -> list[date]:
+def sweep_horizons(
+    infos: list[ExpiryInfo], today: date, dtes: tuple[int, ...] = SWEEP_DTES, now: datetime | None = None
+) -> list[date]:
     """The expiries a sweep runs, one per requested distance. Pure, and
     deduplicated: a board listing only monthlies answers with the monthlies
-    it has rather than the same expiry four times."""
+    it has rather than the same expiry four times.
+
+    A distance of 0 asks for today's expiry (0DTE), which is a horizon only
+    while it is alive -- listed and before the 16:00 ET close (see _alive).
+    It is taken by that request alone: the other distances still pick from
+    a day out, so a "week" never lands on a contract expiring this afternoon."""
     usable = [e for e in infos if e.dte >= 1 and e.contract_count > 0]
-    return pick_expiries(usable, targets=dtes, limit=len(dtes))
+    later = [d for d in dtes if d > 0]
+    picked = pick_expiries(usable, targets=later, limit=len(later)) if later else []
+    if 0 in dtes:
+        same_day = next((e for e in infos if e.dte == 0 and e.contract_count > 0 and _alive(e, now)), None)
+        if same_day is not None:
+            picked = [same_day.expiry, *picked]
+    return picked
 
 
 async def compare_horizons(
@@ -909,7 +922,7 @@ async def compare_horizons(
     # The board: a comparison out to a year has to see the expiries a year
     # out, which the picker's strip (a couple of months) does not carry.
     infos = _expiry_infos((await service.expiries(underlying, board=True)).get("expiries", []))
-    horizons = sweep_horizons(infos, today, wanted)
+    horizons = sweep_horizons(infos, today, wanted, now)
     if not horizons:
         raise OrderRejected(f"{underlying} has no listed expiry to compare", field="horizon")
 

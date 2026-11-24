@@ -61,8 +61,8 @@ const OUTLOOKS: { key: Outlook; label: string; move: number; tone: "bear" | "fla
  * carry LEAPS. Each entry is a distance in days -- the run takes the
  * listed expiry nearest it. */
 const SWEEP_REACHES: { key: string; label: string; dtes: number[]; title: string }[] = [
-  { key: "weeks", label: "6w", dtes: [7, 14, 30, 45], title: "A week to six weeks: four runs" },
-  { key: "quarter", label: "3m", dtes: [7, 14, 30, 45, 90], title: "A week to a quarter: five runs" },
+  { key: "weeks", label: "6w", dtes: [0, 7, 14, 30, 45], title: "Today's expiry (until the 16:00 ET close) to six weeks: five runs" },
+  { key: "quarter", label: "3m", dtes: [0, 7, 14, 30, 45, 90], title: "Today's expiry (until the 16:00 ET close) to a quarter: six runs" },
   { key: "half", label: "6m", dtes: [14, 30, 60, 120, 180], title: "A fortnight to six months: five runs" },
   { key: "year", label: "1y", dtes: [30, 90, 180, 270, 365], title: "A month to a year, for a board that lists LEAPS: five runs" },
 ];
@@ -916,7 +916,7 @@ ${ivRankSentence(symbolEvents.iv)}.`
           className="row-action"
           disabled={!canRun || optimizer.comparing}
           onClick={compare}
-          title="Run the same view on four holding periods (about a week, two, a month, six weeks). The target travels as implied moves, so the rows compare."
+          title="Run the same view on several holding periods (with 6w and 3m: today's 0DTE until the close, then about a week, two, a month, six weeks). The target travels as implied moves, so the rows compare."
         >
           {optimizer.comparing ? "Comparing…" : "Compare expiries"}
         </button>
@@ -930,7 +930,7 @@ ${ivRankSentence(symbolEvents.iv)}.`
       {comparison && comparison.runs.length > 0 && (
         <div className="opt-horizons-block">
           <p className="order-hint">
-            The same view on four holding periods. The target is{" "}
+            The same view on {comparison.runs.length} holding periods{comparison.runs.some((r) => r.dte === 0) ? ", today's 0DTE among them (its move is the hours left to the close)" : ""}. The target is{" "}
             {comparison.target_moves != null
               ? `${comparison.target_moves > 0 ? "+" : ""}${comparison.target_moves.toFixed(1)} implied move${Math.abs(comparison.target_moves) === 1 ? "" : "s"}`
               : "the price you named"}
