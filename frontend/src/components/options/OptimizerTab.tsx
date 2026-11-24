@@ -432,12 +432,13 @@ export function OptimizerTab({
   }, [expiries, horizonExpiry]);
 
   // A fresh symbol: the target starts at its spot, the horizon at the first
-  // expiry with a day left -- today's (0DTE) is there to pick, not to start on.
+  // expiry still pricable -- today's (0DTE) until the 16:00 ET close, then
+  // the next one.
   useEffect(() => {
     if (remembered) return;
     if (spot != null && target === "") setTarget(spot.toFixed(2));
     if (horizonExpiry === "") {
-      const first = expiries.find((e) => e.dte >= 1);
+      const first = expiries.find((e) => pricable(e));
       if (first) setHorizonExpiry(first.expiry);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
