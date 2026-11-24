@@ -225,6 +225,16 @@ def test_a_same_day_horizon_runs_before_the_close_and_is_refused_after_it():
         asyncio.run(optimize_structures(service, "X", _req(horizon_expiry=TODAY), today=TODAY, now=after_close))
 
 
+def test_a_same_day_horizon_keeps_every_leg_on_todays_expiry_unasked():
+    """0DTE means 0DTE: without horizon_only the later expiries are not
+    loaded, so no card mixes in a leg that is still alive tomorrow."""
+    service = _Service(expiries=(TODAY, NEAR, MID, FAR))
+    body = _run(service, _req(horizon_expiry=TODAY))
+    assert set(service.chain_calls) == {TODAY}
+    assert body["horizon"]["expiries_considered"] == [TODAY.isoformat()]
+    assert body["results"] and all(r["expiry"] == TODAY.isoformat() for r in body["results"])
+
+
 def test_no_price_refuses_rather_than_answering_emptily():
     with pytest.raises(OrderRejected):
         _run(_Service(spot=None), _req())

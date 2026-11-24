@@ -393,8 +393,12 @@ async def optimize_structures(
     # Earnings inside the horizon: said, or -- on request -- avoided by
     # dropping every expiry the report falls on or before.
     earnings_block, infos = await _apply_earnings(earnings_calendar, underlying, horizon, infos, req.avoid_earnings, warnings)
-    if req.horizon_only:
-        # Only the horizon's own expiry: every leg expires there.
+    if req.horizon_only or horizon == today:
+        # Only the horizon's own expiry: every leg expires there. A same-day
+        # (0DTE) horizon always reads this way: a later expiry's leg would be
+        # valued at today's close by the model rather than settled, and a
+        # far-OTM one-day call bought for a dime then "returns" 140 % on a
+        # move the 0DTE contracts price at nothing -- not a 0DTE trade.
         expiries = [e.expiry for e in infos if e.expiry == horizon and _alive(e, now)]
     else:
         expiries = choose_expiries(infos, horizon, today, now)
