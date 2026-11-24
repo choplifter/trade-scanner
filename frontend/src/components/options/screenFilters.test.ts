@@ -156,7 +156,7 @@ describe("the 0DTE bull put preset", () => {
     expect(zero.strategy).toBe("credit_spread");
     expect(zero.side).toBe("put");
     expect([zero.dteMin, zero.dteMax]).toEqual(["0", "0"]);
-    expect(Number(zero.deltaMax)).toBeLessThanOrEqual(0.12);
+    expect([zero.deltaMin, zero.deltaMax]).toEqual(["0.08", "0.16"]);
     expect(zero.filters.minIvRv).toBe("");
   });
 });

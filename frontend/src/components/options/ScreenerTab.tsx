@@ -557,10 +557,12 @@ export const BUILT_IN_PRESETS: ScreenPreset[] = [
     builtIn: true,
     note:
       "Bull put spreads expiring today, on the names with daily expiries -- run it on a watchlist of SPY, QQQ, IWM (the " +
-      "universe has few dailies). The short sits far out, at 5-12 delta, with the breakeven at least 1.1 sigma of the hours " +
+      "universe has few dailies). The short sits far out, at 8-16 delta, with the breakeven at least 1.1 sigma of the hours " +
       "left away: on expiry day gamma is at its highest, and a short near the money turns in minutes. The wing shrinks " +
       "with the time left. Loss probability up to 12 %, loss : gain up to 15 (thin credits are the nature of a far 0DTE " +
-      "short -- EV and margin say whether they pay), breakeven vol 2+ points over the forecast. IV/RV is left open: for a " +
+      "short -- EV and margin say whether they pay), breakeven vol 2+ points over the forecast. The band reaches 16 " +
+      "delta because below about 12 the natural credit is a few cents and loss : gain runs 19-24 (SPY, QQQ, IWM on 24 " +
+      "November) -- nothing could pass; the loss-probability and sigma bars still keep it from going nearer. IV/RV is left open: for a " +
       "same-day expiry it is read on the 30-60 day IV, not on today's. Natural pricing, quotes within 10 %. Not in the " +
       "screen, but part of the trade: enter after the open has settled (10:00 ET or later), skip FOMC and CPI days, prefer " +
       "a positive dealer-gamma regime (see GEX), and close before 15:30 ET (15:45 for SPY and QQQ) -- Alpaca liquidates " +
@@ -569,8 +571,8 @@ export const BUILT_IN_PRESETS: ScreenPreset[] = [
     side: "put",
     dteMin: "0",
     dteMax: "0",
-    deltaMin: "0.05",
-    deltaMax: "0.12",
+    deltaMin: "0.08",
+    deltaMax: "0.16",
     minOi: "2000",
     wingPoints: "",
     maxSpread: "10",
@@ -591,7 +593,7 @@ export const BUILT_IN_PRESETS: ScreenPreset[] = [
     builtIn: true,
     note:
       "Bear call spreads expiring today, on the names with daily expiries -- run it on a watchlist of SPY, QQQ, IWM. The " +
-      "call side of an index carries little skew premium, so at the bull put's 5-12 delta the credit is thin; the short " +
+      "call side of an index carries little skew premium, so at 5-12 delta the credit is thin; the short " +
       "sits a little nearer, at 8-15 delta, with the breakeven still at least 1.0 sigma of the hours left away. Loss " +
       "probability up to 15 %, loss : gain up to 15, breakeven vol 2+ points over the forecast; IV/RV left open (read on " +
       "the 30-60 day IV). Natural pricing, quotes within 10 %; a spread with no credit at the natural is left out. Not " +
