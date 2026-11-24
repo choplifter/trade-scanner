@@ -219,7 +219,14 @@ export function ResultCard({
       title="Drag onto the chart for the underlying; hold ⇧ while dragging for the first leg's premium"
       {...packageDragProps(r.spread.underlying, contract)}
     >
-      <div className="opt-card-title">{r.strategy_label}</div>
+      <div className="opt-card-title">
+        {r.strategy_label}
+        {r.pinned ? (
+          <span className="opt-card-pinned" title="The structure the Screener found, kept here whatever its rank">
+            {" "}· from the screen
+          </span>
+        ) : null}
+      </div>
       <div className="opt-card-legs">
         {r.qty > 1 ? <strong>{r.qty}× </strong> : null}
         <Legs label={r.legs_label} legs={r.spread.legs} /> · {weekdayOf(r.expiry)} {formatExpiry(r.expiry)}

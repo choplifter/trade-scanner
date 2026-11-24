@@ -4954,6 +4954,11 @@ td.chain-side.chain-stale {
   color: var(--text-primary);
 }
 
+.opt-card-pinned {
+  font-weight: 500;
+  color: var(--accent, #4c8dff);
+}
+
 .opt-card-legs {
   color: var(--text-secondary);
 }

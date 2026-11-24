@@ -716,6 +716,9 @@ export interface OptimizeRequest {
    * the P/L is intrinsic rather than resting on unchanged implied
    * volatility. Rules out calendars, which need two expiries. */
   horizon_only?: boolean;
+  /** A structure already found (the Screener's row), kept in the list
+   * whatever the ranking and the width floor make of it. */
+  pinned?: { strategy: Strategy; expiry: string; strikes: number[] } | null;
 }
 
 /** One ranked structure: the pipeline's numbers (`spread`, the preview the
@@ -726,6 +729,8 @@ export interface OptimizerResult {
   rank: number;
   strategy: Strategy;
   strategy_label: string;
+  /** The structure the request pinned (the Screener's row). */
+  pinned?: boolean;
   expiry: string;
   legs_label: string;
   direction: "debit" | "credit";

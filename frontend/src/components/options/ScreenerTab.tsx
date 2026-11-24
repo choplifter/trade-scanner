@@ -125,6 +125,21 @@ export function structureOf(row: ScreenRow, strategy: ScreenStrategy): LoadableS
   return null;
 }
 
+/** The row's structure as the Optimizer pins it -- family, expiry and
+ * strikes -- so Optimize ranks the alternatives beside the match instead of
+ * losing it to its own width floor and target. */
+export function pinnedOf(
+  row: ScreenRow,
+  strategy: ScreenStrategy,
+): { strategy: Strategy; expiry: string; strikes: number[] } | null {
+  const s = structureOf(row, strategy);
+  if (!s || !row.expiry) return null;
+  const strikes = Object.entries(s.ticket)
+    .filter(([k, v]) => k.endsWith("_strike") && typeof v === "number")
+    .map(([, v]) => v as number);
+  return strikes.length ? { strategy: s.strategy, expiry: row.expiry, strikes } : null;
+}
+
 /** The Optimizer question this screen's strategy asks: which family to
  * rank, and the view that sets the target. The screened expiry travels
  * with it, so the tab opens on the same horizon the row was judged at
@@ -2284,15 +2299,17 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
                         onClick={(e) => {
                           e.stopPropagation();
                           const intent = OPTIMIZER_INTENT[result.strategy];
+                          const pinned = pinnedOf(row, result.strategy);
                           onSelectSymbol?.(row.symbol);
                           requestOptimizer({
                             symbol: row.symbol,
                             outlook: intent.outlook,
                             reason: reasonFor(row),
                             request: {
-                              strategies: intent.strategies,
+                              strategies: pinned ? [...new Set([...intent.strategies, pinned.strategy])] : intent.strategies,
                               ...(intent.income ? { budget: null } : {}),
                               ...(row.expiry ? { horizon_expiry: row.expiry } : {}),
+                              ...(pinned ? { pinned } : {}),
                             },
                           });
                         }}

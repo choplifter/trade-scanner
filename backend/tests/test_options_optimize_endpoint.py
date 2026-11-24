@@ -627,3 +627,47 @@ def test_the_width_slider_raises_the_floor_to_a_share_of_the_move():
 def test_a_named_min_width_still_overrides_the_slider():
     body = _run(_Service(), _req(strategies=["bull_call"], width_preference=1.0, min_width=0.0))
     assert body["min_width"] == 0.0
+
+
+# --- seats the preview turns away, and a structure the caller pins ------------------
+
+
+def test_finalists_the_preview_rejects_are_replaced_by_the_next_ranked():
+    """With one family asked for there are three seats; when all three
+    finalists are quoted too wide to cross (the far shapes at Max Chance),
+    the list came back empty while hundreds of priced shapes sat behind
+    them. The next-ranked are previewed into the empty seats."""
+
+    class _FirstWide(_Service):
+        async def preview(self, ticket, *, account=None):
+            spread = await super().preview(ticket, account=account)
+            if len(self.previewed) <= 3:
+                spread.net_natural = round(abs(spread.net_mid) + 1.0, 2)
+            return spread
+
+    service = _FirstWide()
+    body = _run(service, _req(strategies=["bull_put"]))
+    assert len(body["rejected"]) == 3 and all("to cross" in r["rejected_because"] for r in body["rejected"])
+    assert len(body["results"]) == 3, "the empty seats were filled"
+    rejected = {r["legs_label"] for r in body["rejected"]}
+    assert not rejected & {r["legs_label"] for r in body["results"]}
+    assert len(service.previewed) == 6
+
+
+def test_a_pinned_structure_keeps_its_card_whatever_the_ranking():
+    """The Screener's row opened in the Optimizer: a far bull put ranks
+    nowhere at a target above the spot, and a narrow one is under the width
+    floor -- it is kept anyway, marked, beside the alternatives."""
+    pin = {"strategy": "bull_put", "expiry": NEAR, "strikes": [91.0, 92.0]}
+    body = _run(_Service(), _req(strategies=["bull_put"], min_width=3.0, pinned=pin))
+    pinned = [r for r in body["results"] if r["pinned"]]
+    assert len(pinned) == 1
+    assert "91" in pinned[0]["legs_label"] and "92" in pinned[0]["legs_label"]
+    assert len(body["results"]) <= 3, "it takes a seat of its family, not an extra one"
+    assert not any(r["pinned"] for r in _run(_Service(), _req(strategies=["bull_put"]))["results"])
+
+
+def test_a_pinned_structure_that_is_not_priced_is_said_so():
+    pin = {"strategy": "bull_put", "expiry": NEAR, "strikes": [40.0, 41.0]}
+    body = _run(_Service(), _req(strategies=["bull_put"], pinned=pin))
+    assert any("not among the structures priced here" in w for w in body["warnings"])

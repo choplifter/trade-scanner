@@ -160,3 +160,21 @@ describe("the 0DTE bull put preset", () => {
     expect(zero.filters.minIvRv).toBe("");
   });
 });
+
+describe("a screened row opened in the Optimizer", () => {
+  it("pins the row's own vertical by family, expiry and strikes", async () => {
+    const { pinnedOf } = await import("./ScreenerTab");
+    const row = {
+      symbol: "QQQ",
+      expiry: "2026-11-24",
+      short_put: { strike: 622 },
+      put_spread: { short_strike: 622, long_strike: 620, width: 2 },
+      call_spread: null,
+    } as never;
+    const pin = pinnedOf(row, "credit_spread")!;
+    expect(pin.strategy).toBe("bull_put");
+    expect(pin.expiry).toBe("2026-11-24");
+    expect([...pin.strikes].sort()).toEqual([620, 622]);
+    expect(pinnedOf({ ...(row as object), expiry: null } as never, "credit_spread")).toBeNull();
+  });
+});

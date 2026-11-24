@@ -82,6 +82,10 @@ DISCLAIMER = (
 # worse than no card. A request may raise or lower it; the event path sets
 # its own.
 DEFAULT_MAX_CROSS_FRACTION = 0.25
+# How many times the next-ranked candidates are previewed to fill seats the
+# finalists' previews turned away. Each round is one broker preview per
+# open seat, so it is bounded.
+BACKFILL_ROUNDS = 2
 # ...and what it may cost against the money put up. The fraction above is
 # blind to a package that is simply expensive: a deep-in-the-money 20-point
 # put spread quoted 19 wide either way crosses at 15 % of its own price and
@@ -95,6 +99,21 @@ DEFAULT_MAX_CROSS_FRACTION = 0.25
 # hugged the spot however wide the width bound allowed.
 OPTIMIZER_MAX_STRIKES = 60
 DEFAULT_MAX_CROSS_OF_RISK = 0.20
+
+
+class PinnedStructure(BaseModel):
+    """One structure named by its family, expiry and strikes."""
+
+    strategy: Strategy
+    expiry: date
+    strikes: list[float] = Field(min_length=1, max_length=4)
+
+    def matches(self, cand: Candidate) -> bool:
+        return (
+            cand.strategy == self.strategy
+            and cand.expiry == self.expiry
+            and sorted({leg.strike for leg in cand.legs}) == sorted(set(self.strikes))
+        )
 
 
 class OptimizeRequest(BaseModel):
@@ -177,6 +196,12 @@ class OptimizeRequest(BaseModel):
     # to the target instead of only at it. In between it is that share of
     # the move. `min_width`, when given, overrides the slider outright.
     width_preference: float = Field(default=0.0, ge=0.0, le=1.0)
+    # A structure the caller already found -- the Screener's row -- kept in
+    # the list whatever the ranking, the width floor or the seat cap say,
+    # so the reader compares the alternatives against it rather than losing
+    # it. Still priced and previewed like any other: one the market will
+    # not fill is rejected with its reason.
+    pinned: "PinnedStructure | None" = None
 
     @model_validator(mode="after")
     def _check(self) -> "OptimizeRequest":
@@ -461,16 +486,34 @@ async def optimize_structures(
     )
     for reason, n in drop_reasons.items():
         skipped.add(reason, n)
+    # The caller's own structure goes through to the preview whatever the
+    # ranking and the width floor made of it.
+    pinned = next((c for c in candidates if req.pinned is not None and req.pinned.matches(c)), None)
+    if req.pinned is not None and pinned is None:
+        warnings.append(
+            f"The screened {STRATEGY_LABELS.get(req.pinned.strategy, req.pinned.strategy)} "
+            f"({'/'.join(f'{s:g}' for s in req.pinned.strikes)}, {req.pinned.expiry.isoformat()}) "
+            "is not among the structures priced here -- its strikes are outside this chain's window, or a leg is unquoted."
+        )
+    if pinned is not None and not any(c is pinned for c in finalists):
+        finalists = [pinned, *finalists]
 
     results: list[dict] = []
     rejected: list[dict] = []
-    if finalists:
-        account = await service.account()
-        quantities = [qty_for_budget(cand.risk, req.budget) for cand in finalists]
+    tried: set[int] = set()
+    account: dict | None = None
+
+    async def settle(batch: list[Candidate]) -> None:
+        """Preview `batch`, appending each to `results` or `rejected`."""
+        nonlocal account
+        if account is None:
+            account = await service.account()
+        quantities = [qty_for_budget(cand.risk, req.budget) for cand in batch]
         previews = await asyncio.gather(
-            *(_preview_one(service, underlying, cand, account, qty) for cand, qty in zip(finalists, quantities))
+            *(_preview_one(service, underlying, cand, account, qty) for cand, qty in zip(batch, quantities))
         )
-        for cand, qty, (ticket, spread, reason) in zip(finalists, quantities, previews):
+        for cand, qty, (ticket, spread, reason) in zip(batch, quantities, previews):
+            tried.add(id(cand))
             if spread is None:
                 rejected.append(
                     {
@@ -573,6 +616,7 @@ async def optimize_structures(
                 {
                     "strategy": cand.strategy,
                     "strategy_label": cand.label,
+                    "pinned": cand is pinned,
                     "expiry": cand.expiry.isoformat(),
                     "qty": qty,
                     "legs_label": legs_label([leg for leg in _ticket_legs(spread)], cand.expiry),
@@ -620,6 +664,44 @@ async def optimize_structures(
                 }
             )
 
+    if finalists:
+        await settle(finalists)
+    # A finalist the preview turns away (a quote too wide to cross, a leg
+    # with no IV) leaves its seat empty, and with one family asked for that
+    # can be every seat: at Max Chance the far shapes rank first and are
+    # exactly the ones quoted wide, so the list came back empty while
+    # hundreds of priced candidates sat behind them. The next-ranked take
+    # the empty seats, a bounded number of rounds.
+    if finalists and len(results) < len(finalists):
+        everything = max(len(candidates), 1)
+        ordered, _ = filter_and_rank(
+            candidates,
+            budget=req.budget,
+            max_loss=req.max_loss,
+            top_k=everything,
+            per_strategy_cap=everything,
+            preference=req.preference,
+            min_width=min_width,
+        )
+        for _round in range(BACKFILL_ROUNDS):
+            open_seats = len(finalists) - len(results)
+            if open_seats <= 0:
+                break
+            seats: dict[str, int] = {}
+            for r in results:
+                seats[r["strategy"]] = seats.get(r["strategy"], 0) + 1
+            batch: list[Candidate] = []
+            for cand in ordered:
+                if id(cand) in tried or seats.get(cand.strategy, 0) >= PER_STRATEGY_CAP:
+                    continue
+                seats[cand.strategy] = seats.get(cand.strategy, 0) + 1
+                batch.append(cand)
+                if len(batch) >= open_seats:
+                    break
+            if not batch:
+                break
+            await settle(batch)
+
     # The same blend as the cheap pass, on the final numbers.
     scored = [
         Candidate(
@@ -644,6 +726,19 @@ async def optimize_structures(
     # before any family takes a second one, or a shape whose collateral is
     # the position itself never survives a list ranked on return on risk.
     results, _ = represent_each_family(ranked, lambda r: r["strategy"], top_k=req.top_n, per_strategy_cap=PER_STRATEGY_CAP)
+    # The pinned structure keeps its card even where it ranked out: it
+    # takes the last seat of its own family, or the last seat overall.
+    held = next((r for r in ranked if r["pinned"]), None)
+    if held is not None and not any(r is held for r in results):
+        same = [i for i, r in enumerate(results) if r["strategy"] == held["strategy"]]
+        if same and len(same) >= PER_STRATEGY_CAP:
+            results[same[-1]] = held
+        elif len(results) >= req.top_n:
+            results[-1] = held
+        else:
+            results.append(held)
+        position = {id(r): i for i, r in enumerate(ranked)}
+        results.sort(key=lambda r: position[id(r)])
     for i, r in enumerate(results, start=1):
         r["rank"] = i
 
