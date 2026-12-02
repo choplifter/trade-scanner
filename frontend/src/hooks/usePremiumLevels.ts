@@ -27,7 +27,7 @@ export const PREMIUM_LEVEL_NAMES = [
   "Intrinsic",
   "Expected move",
   "Theta",
-  "EMA (premium)",
+  "MA (premium)",
 ] as const;
 
 /** The session (ET calendar day) a bar belongs to, as a sortable key. */

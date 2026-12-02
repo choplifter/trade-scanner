@@ -1326,8 +1326,8 @@ or by typing the OCC symbol into a pinned chart copy's header.
     underlying prices behind them.
   - **Theta** -- the premium in an hour and at the close if the
     underlying stands still, from the snapshot's daily theta.
-  - **EMA (premium)** -- EMA 9 and 20 of the premium on the displayed
-    bars.
+  - **MA (premium)** -- the moving averages set in Settings (lengths,
+    EMA/SMA, colours, which are on), over the premium's displayed bars.
   - **VWAP** -- session-anchored VWAP of the premium from the contract's
     bars (the legend button; no premarket anchor, options only trade in
     the regular session).

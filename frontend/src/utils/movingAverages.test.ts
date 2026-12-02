@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_MOVING_AVERAGES, parseMovingAverages, type MovingAverageLine } from "../api/settings";
 import type { Bar, IndicatorResult } from "../types/alpaca";
 import { ema, sma } from "./chartStudies";
-import { applyMovingAverages, movingAverageSeries, premiumMovingAverages } from "./movingAverages";
+import { applyMovingAverages, movingAverageSeries, premiumMovingAverages, renamedIndicators } from "./movingAverages";
 
 const CLOSES = [10, 10.4, 10.2, 10.9, 11.3, 10.8, 11.1, 11.6, 11.2, 11.9, 12.3, 12.0];
 
@@ -125,7 +125,7 @@ describe("premiumMovingAverages", () => {
       line({ length: 3, type: "sma", color: "#ddeeff" }),
       line({ length: 9, enabled: false }),
     ]);
-    expect(result?.name).toBe("EMA (premium)");
+    expect(result?.name).toBe("MA (premium)");
     expect(Object.keys(result!.series)).toEqual(["EMA 5", "SMA 3"]);
     expect(result!.colors).toEqual({ "EMA 5": "#aabbcc", "SMA 3": "#ddeeff" });
     expect(result!.styles?.["EMA 5"]).toEqual({ width: 2, dash: "solid" });
@@ -138,5 +138,12 @@ describe("premiumMovingAverages", () => {
   it("is nothing when every line is off or there are no candles", () => {
     expect(premiumMovingAverages(bars(), [line({ enabled: false })])).toBeNull();
     expect(premiumMovingAverages([], DEFAULT_MOVING_AVERAGES)).toBeNull();
+  });
+});
+
+describe("renamedIndicators", () => {
+  it("carries a toggle stored under the premium's old name over to the new one", () => {
+    expect(renamedIndicators(["EMA (premium)", "Quote"])).toEqual(new Set(["MA (premium)", "Quote"]));
+    expect(renamedIndicators(["Quote"])).toEqual(new Set(["Quote"]));
   });
 });

@@ -61,10 +61,20 @@ export function applyMovingAverages(
 
 /** The premium chart's moving averages: the same lines as Settings sets
  * for every chart (lengths, EMA/SMA, colours, weight), over the premium's
- * own candles. Its name stays "EMA (premium)" -- the Levels toggle is
- * keyed on it -- while each line says what it is. Null when every line is
- * switched off or there are no candles. */
-export const PREMIUM_MA_INDICATOR = "EMA (premium)";
+ * own candles, under one Levels toggle; each line says what it is. Null
+ * when every line is switched off or there are no candles. */
+export const PREMIUM_MA_INDICATOR = "MA (premium)";
+
+/** Levels-toggle names that changed: new -> old. A stored choice under the
+ * old name carries over (see renamedIndicators), so a toggle switched off
+ * stays off and one never seen is still shown on its first showing. */
+export const RENAMED_INDICATORS: Record<string, string> = { [PREMIUM_MA_INDICATOR]: "EMA (premium)" };
+
+/** `names` with every old name replaced by its new one. */
+export function renamedIndicators(names: Iterable<string>): Set<string> {
+  const oldToNew = new Map(Object.entries(RENAMED_INDICATORS).map(([n, o]) => [o, n]));
+  return new Set([...names].map((name) => oldToNew.get(name) ?? name));
+}
 
 export function premiumMovingAverages(bars: Bar[], lines: MovingAverageLine[]): IndicatorResult | null {
   if (bars.length === 0) return null;

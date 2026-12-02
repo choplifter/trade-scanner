@@ -9,7 +9,7 @@ import { formatLeg, isIndex, parseOcc } from "../../utils/occ";
 import { ContractTicket } from "./ContractTicket";
 import { ToolbarSelect } from "./ToolbarSelect";
 import { deriveMarkers } from "../../utils/moveMarkers";
-import { applyMovingAverages } from "../../utils/movingAverages";
+import { applyMovingAverages, renamedIndicators } from "../../utils/movingAverages";
 import { useTradingContext } from "../../context/TradingContext";
 import { useSpreadLevels } from "../../hooks/useSpreadLevels";
 import { DELTA_LINES_NAME, useDeltaLevels } from "../../hooks/useDeltaLevels";
@@ -88,7 +88,8 @@ function tradeLevelItems(): { key: TradeLevelKey; label: string; color: string }
 function loadVisibleIndicators(): Set<string> {
   try {
     const raw = getStored(VISIBLE_INDICATORS_KEY);
-    return new Set<string>(raw ? JSON.parse(raw) : []);
+    // A toggle stored under a name since changed keeps its state.
+    return renamedIndicators(raw ? (JSON.parse(raw) as string[]) : []);
   } catch {
     // Private browsing, storage disabled, or a value from an older shape --
     // none of which is worth failing a chart over.
@@ -450,7 +451,7 @@ export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinne
       const parsed: unknown = JSON.parse(localStorage.getItem(PREMIUM_LEVELS_SEEDED_KEY) ?? "[]");
       // An older build stored a bare flag here; anything but a list of
       // names means "nothing seeded yet".
-      seeded = Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
+      seeded = Array.isArray(parsed) ? [...renamedIndicators(parsed.filter((n): n is string => typeof n === "string"))] : [];
     } catch {
       seeded = [];
     }
