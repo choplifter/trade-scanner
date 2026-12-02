@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useSymbolInfoContext } from "../../context/SymbolInfoContext";
 import { netGexRankSentence } from "../gex/netGexRank";
 import { TICKER_RE, isSymbolDrag, readDroppedSymbol } from "../../utils/dragSymbol";
-import { formatLeg, parseOcc } from "../../utils/occ";
+import { formatLeg, isIndex, parseOcc } from "../../utils/occ";
 import { ContractTicket } from "./ContractTicket";
 import { ToolbarSelect } from "./ToolbarSelect";
 import { deriveMarkers } from "../../utils/moveMarkers";
@@ -1055,6 +1055,10 @@ export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinne
           <div className="widget-error">{activeFeed.error}</div>
         ) : activeFeed.loading && displayed.bars.length === 0 ? (
           <div className="widget-empty">Loading {symbol}…</div>
+        ) : isIndex(symbol) ? (
+          <div className="widget-empty">
+            {`No chart for ${symbol}: Alpaca serves no index bars, only its options. The level shown in the watchlist is read from the option quotes; for a chart of the S&P 500 open SPY.`}
+          </div>
         ) : noBarsYet ? (
           <div className="widget-empty">
             {usingReplayBars

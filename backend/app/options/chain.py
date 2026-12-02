@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any, Iterable
 
-from app.options.occ import Kind
+from app.options.occ import WEEKLY_ROOTS, Kind, try_parse_occ
 
 
 @dataclass(frozen=True)
@@ -273,7 +273,17 @@ def build_chain_rows(
             # Missing from the day-bar set means it did not trade, which is
             # a zero rather than an unknown: the request named every symbol.
             quote = replace(quote, volume=volumes.get(meta.symbol, 0))
-        by_strike.setdefault(meta.strike, {})[meta.kind] = quote
+        sides = by_strike.setdefault(meta.strike, {})
+        # An index lists two contracts at one strike on a third Friday: the
+        # AM-settled monthly (root SPX) and the PM-settled weekly (SPXW).
+        # A row holds one, and it is the weekly -- the one that trades
+        # through that day's close, like every other expiry on the strip.
+        held = sides.get(meta.kind)
+        if held is not None and meta.root not in WEEKLY_ROOTS:
+            held_occ = try_parse_occ(held.symbol)
+            if held_occ is not None and held_occ.root in WEEKLY_ROOTS:
+                continue
+        sides[meta.kind] = quote
     return [
         StrikeRow(strike=strike, call=sides.get("call"), put=sides.get("put"))
         for strike, sides in sorted(by_strike.items())

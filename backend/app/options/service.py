@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.options.chain import Chain
 from app.options.chain_fetch import ChainCache
 from app.options.guards import assert_options_level
+from app.options.index_spot import index_spot, is_index
 from app.options.custom import chance_of_touch, custom_risk, nearest_breakeven
 from app.options.iv_context import atm_iv
 from app.options.models import (
@@ -382,8 +383,12 @@ class OptionsService:
 
     async def _live_spot(self, underlying: str) -> float | None:
         """Alpaca now: the scanner engine's row first, the latest trade
-        otherwise, exactly as the equity ticket does."""
+        otherwise, exactly as the equity ticket does. An index has neither
+        (Alpaca serves no index level), so its level is read from its own
+        options -- see app.options.index_spot."""
         try:
+            if is_index(underlying):
+                return await index_spot(self._clients, underlying)
             return await OrderService(self._clients, self._settings, engine=self._engine).reference_price(
                 underlying.upper()
             )

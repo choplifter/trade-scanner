@@ -33,7 +33,8 @@ from app.options.chain import (
     expiries_from_contracts,
     quote_from_snapshot,
 )
-from app.options.occ import try_parse_occ
+from app.options.index_spot import is_index
+from app.options.occ import option_roots, try_parse_occ
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,13 @@ BOARD_STRIKE_PCT = 0.015
 _CONTRACTS_PAGE_LIMIT = 1000
 _MAX_CONTRACT_PAGES = 20
 
+# An index strip is far denser than a share's: SPX lists an expiry every
+# session and a strike every five points, so the picker's ±10 % over 60
+# days is some 27,000 contracts -- past the page cap below, and half a
+# minute of fetching. Half the band (±5 % at the default, still 370 points
+# either side) costs about what SPY's does.
+INDEX_WIDTH_SCALE = 0.5
+
 CHAIN_TTL_SECONDS = 15.0
 CONTRACTS_TTL_SECONDS = 300.0
 
@@ -96,6 +104,11 @@ def _contract_meta(contract) -> ContractMeta | None:
         tradable=bool(getattr(contract, "tradable", True)),
         close_price=float(close_price) if close_price not in (None, "") else None,
     )
+
+
+def near_width(underlying: str, width: float) -> float:
+    """The near strip's band for `underlying` when `width` is asked for."""
+    return width * INDEX_WIDTH_SCALE if is_index(underlying) else width
 
 
 def strike_band(spot: float, below: float = STRIKE_PCT_RANGE, above: float = STRIKE_PCT_RANGE) -> tuple[float, float]:
@@ -139,6 +152,8 @@ async def fetch_contracts(
         page_token = page.next_page_token
         if not page_token:
             break
+    else:
+        logger.warning("Contracts for %s cut off after %d pages -- later expiries are missing", underlying, _MAX_CONTRACT_PAGES)
     return contracts
 
 
@@ -146,15 +161,20 @@ async def fetch_snapshots(
     clients: AlpacaClients, underlying: str, expiry: date, strike_gte: float, strike_lte: float
 ) -> dict:
     """symbol -> OptionsSnapshot for one expiry. get_option_chain paginates
-    internally, so the strike band is what bounds the call."""
-    request = OptionChainRequest(
-        underlying_symbol=underlying,
-        feed=clients.options_feed,
-        expiration_date=expiry.isoformat(),
-        strike_price_gte=strike_gte,
-        strike_price_lte=strike_lte,
-    )
-    return await asyncio.to_thread(clients.options.get_option_chain, request)
+    internally, so the strike band is what bounds the call. One call per
+    root the underlier trades under (see occ.option_roots) -- a share has
+    one, an index two."""
+    snapshots: dict = {}
+    for root in option_roots(underlying):
+        request = OptionChainRequest(
+            underlying_symbol=root,
+            feed=clients.options_feed,
+            expiration_date=expiry.isoformat(),
+            strike_price_gte=strike_gte,
+            strike_price_lte=strike_lte,
+        )
+        snapshots.update(await asyncio.to_thread(clients.options.get_option_chain, request) or {})
+    return snapshots
 
 
 async def fetch_day_volumes(clients: AlpacaClients, symbols: list[str]) -> dict[str, int]:
@@ -294,7 +314,7 @@ class ChainCache:
                 underlying,
                 today,
                 today + timedelta(days=CHAIN_DAYS_AHEAD),
-                *strike_band(spot, width, width),
+                *strike_band(spot, near_width(underlying, width), near_width(underlying, width)),
             )
             expiries = expiries_from_contracts(contracts.values(), today)
             value = (spot, contracts, expiries)
@@ -369,7 +389,7 @@ class ChainCache:
             if entry is not None and self._now() - entry.fetched_at < CHAIN_TTL_SECONDS:
                 return entry.value  # type: ignore[return-value]
             spot, contracts, expiries = await self.contracts(underlying, width)
-            below, above = width, width
+            below = above = near_width(underlying, width)
             if not any(e.expiry == expiry for e in expiries):
                 # Beyond the picker's window: that one expiry of the far strip.
                 spot, contracts, expiries = await self.far_contracts(underlying, expiry, expiry)

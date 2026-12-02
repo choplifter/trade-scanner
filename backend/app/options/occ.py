@@ -15,6 +15,21 @@ Kind = Literal["call", "put"]
 
 _OCC = re.compile(r"^(?P<root>[A-Z0-9]{1,6})(?P<date>\d{6})(?P<kind>[CP])(?P<strike>\d{8})$")
 
+# Index weekly roots -> the underlier they are listed under. Alpaca's
+# contracts endpoint answers underlying_symbols=SPX with both SPX (monthly,
+# AM-settled) and SPXW (weekly and daily, PM-settled) contracts.
+WEEKLY_ROOTS = {"SPXW": "SPX", "VIXW": "VIX", "DJXW": "DJX"}
+
+
+def option_roots(underlying: str) -> list[str]:
+    """Every root `underlying`'s contracts trade under, its own first. The
+    data API's chain endpoint is keyed by root, not by underlier: asked for
+    SPX it answers with the monthlies alone, and the dailies have to be
+    asked for as SPXW (verified live 2026-11-16 -- the contracts endpoint,
+    by contrast, returns both for underlying_symbols=SPX)."""
+    underlying = underlying.upper()
+    return [underlying, *(root for root, owner in WEEKLY_ROOTS.items() if owner == underlying)]
+
 
 @dataclass(frozen=True)
 class OccSymbol:
@@ -28,8 +43,10 @@ class OccSymbol:
     def underlying(self) -> str:
         """The root with any adjustment digits stripped: SPY1 -> SPY. Good
         enough for grouping; the contracts endpoint carries the authoritative
-        underlying_symbol when it matters."""
-        return self.root.rstrip("0123456789") or self.root
+        underlying_symbol when it matters. An index's weeklies trade under
+        a root of their own (SPXW) but belong to the index (SPX)."""
+        root = self.root.rstrip("0123456789") or self.root
+        return WEEKLY_ROOTS.get(root, root)
 
 
 def parse_occ(symbol: str) -> OccSymbol:

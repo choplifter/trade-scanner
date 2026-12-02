@@ -18,6 +18,7 @@ from app.market_data.bars import (
     intraday_chart_lookback_start_utc,
 )
 from app.market_data.vwap import SessionVwapState
+from app.options.index_spot import INDEX_NAMES, index_spot, is_index
 from app.options.occ import try_parse_occ
 from app.symbols.info import get_symbol_info
 
@@ -148,6 +149,18 @@ async def market_context(state, timeframe: str, window_bars: list) -> tuple[list
 @router.get("/search")
 async def search_symbols(q: str, request: Request) -> dict:
     q_upper = q.upper()
+    # Indices first: they are not in Alpaca's asset list at all, and typing
+    # "SPX" means the index, not the dozen ETFs whose tickers start with it.
+    index_matches = [
+        {"symbol": s, "name": name, "exchange": "INDEX"}
+        for s, name in sorted(INDEX_NAMES.items())
+        if s.startswith(q_upper)
+    ]
+    result = _search_equities(q_upper, request)
+    return {"matches": (index_matches + result)[:20]}
+
+
+def _search_equities(q_upper: str, request: Request) -> list[dict]:
     # The full active-equity list (includes ETFs and anything outside the
     # scanner's price/volume band, e.g. SPY, AAPL) -- see
     # list_active_equity_symbols. Falls back to the narrower scanner
@@ -184,18 +197,10 @@ async def search_symbols(q: str, request: Request) -> dict:
             key=lambda s: s.symbol,
         )
         matches = (symbol_matches + name_matches)[:20]
-        return {
-            "matches": [
-                {"symbol": s.symbol, "name": s.name, "exchange": s.exchange} for s in matches
-            ]
-        }
+        return [{"symbol": s.symbol, "name": s.name, "exchange": s.exchange} for s in matches]
     universe = request.app.state.universe
     matched_symbols = sorted(s for s in universe if s.startswith(q_upper))[:20]
-    return {
-        "matches": [
-            {"symbol": s, "name": None, "exchange": universe[s].exchange} for s in matched_symbols
-        ]
-    }
+    return [{"symbol": s, "name": None, "exchange": universe[s].exchange} for s in matched_symbols]
 
 
 @router.get("/{symbol}/info")
@@ -248,6 +253,11 @@ async def get_symbol_bars(
     clients = request.app.state.alpaca_clients
     if not clients.settings.has_credentials:
         raise HTTPException(status_code=503, detail="Alpaca credentials not configured")
+
+    if is_index(symbol):
+        # Alpaca serves no index bars (see app.options.index_spot): an empty
+        # chart rather than a 500 from the stock-bars endpoint.
+        return {"symbol": symbol, "bars": [], "vwap": [], "vwap_premarket": [], "indicators": []}
 
     if try_parse_occ(symbol) is not None:
         # An option contract: its premium, bar for bar. No VWAP (not a

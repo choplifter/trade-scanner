@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.auth.dependency import get_current_user
+from app.options.index_spot import index_spot, is_index
 from app.scanners.formulas import pct_change, resolve_last_price
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
@@ -69,12 +70,22 @@ async def get_watchlist_quotes(symbols: str, request: Request, user: dict = Depe
     if not clients.settings.has_credentials:
         raise HTTPException(status_code=503, detail="Alpaca credentials not configured")
 
+    quotes: dict[str, dict] = {}
+    # An index has no stock snapshot; its level comes from its own options
+    # (app.options.index_spot), without a previous close to compare with.
+    for symbol in [t for t in tickers if is_index(t)]:
+        level = await index_spot(clients, symbol)
+        if level is not None:
+            quotes[symbol] = {"last": level, "prevClose": None, "pctChange": None, "volume": None, "updatedAt": None}
+    tickers = [t for t in tickers if not is_index(t)]
+    if not tickers:
+        return quotes
+
     snapshots = await asyncio.to_thread(
         clients.data.get_stock_snapshot,
         StockSnapshotRequest(symbol_or_symbols=tickers, feed=clients.feed),
     )
 
-    quotes: dict[str, dict] = {}
     for symbol, snap in snapshots.items():
         if snap is None:
             continue

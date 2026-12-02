@@ -11,13 +11,26 @@ export interface ParsedOcc {
 
 const OCC = /^([A-Z0-9]{1,6})(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/;
 
+/** Index weekly roots -> the underlier they are listed under (the backend's
+ * app.options.occ.WEEKLY_ROOTS). */
+const WEEKLY_ROOTS: Record<string, string> = { SPXW: "SPX", VIXW: "VIX", DJXW: "DJX" };
+
+/** Indices whose options Alpaca lists but whose level and bars it does not
+ * serve (the backend's app.options.index_spot.INDEX_UNDERLYINGS). */
+const INDEX_SYMBOLS = new Set(["SPX", "XSP"]);
+
+export function isIndex(symbol: string | null | undefined): boolean {
+  return !!symbol && INDEX_SYMBOLS.has(symbol.toUpperCase());
+}
+
 export function parseOcc(symbol: string): ParsedOcc | null {
   const m = OCC.exec(symbol.trim().toUpperCase());
   if (!m) return null;
   const [, root, yy, mm, dd, cp, strike] = m;
+  const stripped = root.replace(/\d+$/, "") || root;
   return {
     root,
-    underlying: root.replace(/\d+$/, "") || root,
+    underlying: WEEKLY_ROOTS[stripped] ?? stripped,
     expiry: `20${yy}-${mm}-${dd}`,
     kind: cp === "C" ? "call" : "put",
     strike: Number(strike) / 1000,
