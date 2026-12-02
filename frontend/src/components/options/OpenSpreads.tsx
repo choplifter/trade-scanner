@@ -30,6 +30,7 @@ import { PayoffChart } from "./PayoffChart";
 import { GreeksLine, MarginBar } from "./PositionRisk";
 import { rollableLeg, type RollTarget } from "./RollTicket";
 import { OrderTypeToggle } from "./SpreadTicket";
+import { ZeroDteAutoClose } from "./ZeroDteAutoClose";
 import { packageDragProps, symbolDragProps } from "../../utils/dragSymbol";
 
 interface OpenSpreadsProps {
@@ -466,12 +467,16 @@ export function OpenSpreads({
       <div className="widget-empty">
         No option spreads held on the {account?.account === "sim" ? "simulated" : (account?.account ?? "paper")} account.
         {triggers.some((t) => t.status !== "active") ? " Recent triggers are listed once a spread is open again." : ""}
+        <div>
+          <ZeroDteAutoClose account={account?.account} />
+        </div>
       </div>
     );
   }
 
   return (
     <div className="open-spreads">
+      <ZeroDteAutoClose account={account?.account} />
       {totals && <MarginBar totals={totals} account={account} />}
       <table className="performance-table">
         <thead>

@@ -72,6 +72,7 @@ from app.options.chain_fetch import ChainCache
 from app.market_data.gex_history_store import GexHistoryStore
 from app.options.iv_history_store import IvHistoryStore
 from app.options.monitor import run_options_trigger_loop
+from app.options.expiry_close import run_zero_dte_close_loop
 from app.options.trigger_store import TriggerStore
 from app.trading.journal_store import JournalStore
 from app.trading.sim.loop import run_sim_fill_loop
@@ -375,6 +376,14 @@ async def lifespan(app: FastAPI):
             resolver=app.state.broker_resolver, user_store=user_store,
         )
     )
+    # Same-day option positions closed shortly before the bell, so none is
+    # assigned or exercised (app.options.expiry_close).
+    zero_dte_close_task = asyncio.create_task(
+        run_zero_dte_close_loop(
+            clients, settings, app.state.options_chain_cache, engine,
+            resolver=app.state.broker_resolver, user_store=user_store, prefs_store=user_prefs_store,
+        )
+    )
     playbook_paper_task = asyncio.create_task(
         run_playbook_paper_loop(
             clients, settings, playbook_store, app.state.playbook_runner, app.state.options_chain_cache, engine,
@@ -429,6 +438,7 @@ async def lifespan(app: FastAPI):
         scanner_task.cancel()
         sim_fill_task.cancel()
         options_trigger_task.cancel()
+        zero_dte_close_task.cancel()
         playbook_paper_task.cancel()
         iv_recorder_task.cancel()
         screen_job_task.cancel()

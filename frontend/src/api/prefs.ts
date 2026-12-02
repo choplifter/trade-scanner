@@ -32,6 +32,8 @@ export const SYNCED_PREF_KEYS = [
   "chart:visibleTradeLevels",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
+  // Read by the server too (app.options.expiry_close), not just the browser.
+  "options:zeroDteAutoClose",
   "alarms:enabled",
 ] as const;
 
