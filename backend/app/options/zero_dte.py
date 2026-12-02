@@ -59,6 +59,12 @@ COVERED_PRICE = 0.10
 # And above the open: a put just under the spot after a rally (a 0.20-delta
 # short at 13:00) lies above the open's price.
 STRIKE_REACH_UP = 0.03
+# Same-day calls, for the iron condor (app.options.zero_dte_condor): from
+# the day's low up this far above the open (and above the day's high) plus
+# CALL_WING for the long leg. 6 % reaches a 0.05-delta call even at the
+# ~100 % implied vol of a crash day.
+CALL_REACH = 0.06
+CALL_WING = 10
 # Alpaca's option bar history begins here.
 FIRST_DAY = date(2024, 2, 1)
 
@@ -115,6 +121,9 @@ class DayBars:
     # How far below the open the strikes were fetched (older caches: 0.05).
     reach: float = 0.05
     reach_up: float = 0.0
+    # Same-day calls by strike (caches from before the condor have none).
+    calls: dict[float, dict[int, float]] = field(default_factory=dict)
+    call_reach: float = 0.0
 
 
 def covers(bars: DayBars) -> bool:
@@ -287,8 +296,9 @@ def _minute_closes(rows) -> dict[int, float]:
 async def load_day(
     clients, day: date, hours: tuple[datetime, datetime], underlying: str = "SPY", cache_dir: Path = CACHE_DIR
 ) -> DayBars | None:
-    """SPY's regular-session minute closes and the same-day puts from the
-    open's spot down STRIKE_REACH, from disk when fetched before. None on
+    """SPY's regular-session minute closes, the same-day puts from the
+    open's spot down STRIKE_REACH and the calls from the day's low up
+    CALL_REACH, from disk when fetched before. None on
     a day with no SPY bars (or no 0DTE listed)."""
     path = cache_dir / underlying / f"{day.isoformat()}.pkl"
     if path.exists():
@@ -296,7 +306,8 @@ async def load_day(
             cached = pickle.loads(path.read_bytes())
             # A day fetched with a narrower reach than today's, whose lowest
             # strike was still priced, is fetched again with the wider one.
-            if covers(cached) or (cached.reach >= STRIKE_REACH and cached.reach_up >= STRIKE_REACH_UP):
+            has_calls = getattr(cached, "call_reach", 0.0) >= CALL_REACH
+            if has_calls and (covers(cached) or (cached.reach >= STRIKE_REACH and cached.reach_up >= STRIKE_REACH_UP)):
                 return cached
             logger.info("0DTE cache %s does not reach far enough; fetching again", path)
         except Exception:
@@ -315,8 +326,12 @@ async def load_day(
     first = spot[min(spot)]
     top = max(math.ceil(first * (1 + STRIKE_REACH_UP)), math.ceil(max(spot.values())))
     strikes = [float(k) for k in range(math.floor(first * (1 - STRIKE_REACH)), top + 1)]
-    symbols = {occ_symbol(underlying, day, k): k for k in strikes}
+    symbols = {occ_symbol(underlying, day, k): ("P", k) for k in strikes}
+    call_top = max(math.ceil(first * (1 + CALL_REACH)), math.ceil(max(spot.values()))) + CALL_WING
+    for k in range(math.floor(min(spot.values())), call_top + 1):
+        symbols[occ_symbol(underlying, day, float(k), "C")] = ("C", float(k))
     puts: dict[float, dict[int, float]] = {}
+    calls: dict[float, dict[int, float]] = {}
     names = list(symbols)
     for i in range(0, len(names), 100):
         chunk = names[i : i + 100]
@@ -327,8 +342,9 @@ async def load_day(
         for name, rows in result.data.items():
             closes = _minute_closes(rows)
             if closes:
-                puts[symbols[name]] = closes
-    bars = DayBars(spot=spot, puts=puts, reach=STRIKE_REACH, reach_up=STRIKE_REACH_UP)
+                kind, k = symbols[name]
+                (puts if kind == "P" else calls)[k] = closes
+    bars = DayBars(spot=spot, puts=puts, reach=STRIKE_REACH, reach_up=STRIKE_REACH_UP, calls=calls, call_reach=CALL_REACH)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(pickle.dumps(bars))
     return bars
