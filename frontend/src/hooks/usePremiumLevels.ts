@@ -6,7 +6,8 @@ import type { Bar, ChartQuoteMessage, IndicatorResult } from "../types/alpaca";
 import type { LegQuote } from "../types/options";
 import { formatOcc, type ParsedOcc } from "../utils/occ";
 import { FLIP_COLOR, negativeColor, positiveColor } from "./useGexLevels";
-import { useChartPalette } from "./useSettings";
+import { premiumMovingAverages } from "../utils/movingAverages";
+import { useChartPalette, useSettings } from "./useSettings";
 
 /** How often the underlying's price is re-read for the intrinsic line and
  * the expected-move band. */
@@ -18,8 +19,6 @@ const SESSION_COLOR = "#898781";
 const QUOTE_COLOR = "#c08a2e";
 const THETA_COLOR = "#b06fd6";
 const EXPECTED_COLOR = "#5b8bd6";
-const EMA_FAST_COLOR = "#2a9d8f";
-const EMA_SLOW_COLOR = "#e76f51";
 
 export const PREMIUM_LEVEL_NAMES = [
   "Quote",
@@ -58,24 +57,6 @@ function yearsToExpiry(now: Date, expiry: string): number {
   return Math.max(0, exp.getTime() - et.getTime()) / (365 * 24 * 3600 * 1000);
 }
 
-function ema(values: number[], length: number): (number | null)[] {
-  const k = 2 / (length + 1);
-  const out: (number | null)[] = [];
-  let prev: number | null = null;
-  values.forEach((v, i) => {
-    if (i < length - 1) {
-      out.push(null);
-      return;
-    }
-    if (prev == null) {
-      prev = values.slice(i - length + 1, i + 1).reduce((a, b) => a + b, 0) / length;
-    } else {
-      prev = v * k + prev * (1 - k);
-    }
-    out.push(prev);
-  });
-  return out;
-}
 
 export interface PremiumLevels {
   /** Session-anchored VWAP of the premium, one entry per bar. */
@@ -274,21 +255,14 @@ export function usePremiumLevels(
   return { vwap, levels: stableRef.current.value };
 }
 
-/** EMA 9/20 of the premium, over the bars as displayed (already
- * aggregated to the chart's timeframe, so the series matches the candles
- * bar for bar). Null for a stock chart. */
+/** The moving averages from Settings over the premium's candles as
+ * displayed (already aggregated to the chart's timeframe, so the lines
+ * match the candles bar for bar). Null for a stock chart. */
 export function usePremiumSeries(contract: ParsedOcc | null, displayedBars: Bar[]): IndicatorResult | null {
-  return useMemo(() => {
-    if (!contract || displayedBars.length < 9) return null;
-    const closes = displayedBars.map((b) => b.c);
-    const toPoints = (values: (number | null)[]) =>
-      values.map((value, i) => ({ t: displayedBars[i].t, value })).filter((p) => p.value != null);
-    return {
-      name: "EMA (premium)",
-      kind: "series",
-      series: { "EMA 9": toPoints(ema(closes, 9)), "EMA 20": toPoints(ema(closes, 20)) },
-      colors: { "EMA 9": EMA_FAST_COLOR, "EMA 20": EMA_SLOW_COLOR },
-      style: { width: 1, dash: "solid" },
-    } as IndicatorResult;
-  }, [contract, displayedBars]);
+  const [settings] = useSettings();
+  const lines = settings.movingAverages;
+  return useMemo(
+    () => (contract ? premiumMovingAverages(displayedBars, lines) : null),
+    [contract, displayedBars, lines],
+  );
 }

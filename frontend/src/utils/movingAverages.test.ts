@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_MOVING_AVERAGES, parseMovingAverages, type MovingAverageLine } from "../api/settings";
 import type { Bar, IndicatorResult } from "../types/alpaca";
 import { ema, sma } from "./chartStudies";
-import { applyMovingAverages, movingAverageSeries } from "./movingAverages";
+import { applyMovingAverages, movingAverageSeries, premiumMovingAverages } from "./movingAverages";
 
 const CLOSES = [10, 10.4, 10.2, 10.9, 11.3, 10.8, 11.1, 11.6, 11.2, 11.9, 12.3, 12.0];
 
@@ -115,5 +115,28 @@ describe("telling the lines apart", () => {
     const [fast, mid, slow] = DEFAULT_MOVING_AVERAGES;
     expect(fast.width).toBeLessThan(mid.width);
     expect(slow.dash).toBe("dashed");
+  });
+});
+
+describe("premiumMovingAverages", () => {
+  it("draws the lines Settings asks for on the premium, not a fixed 9/20", () => {
+    const result = premiumMovingAverages(bars(), [
+      line({ length: 5, type: "ema", color: "#aabbcc", width: 2 }),
+      line({ length: 3, type: "sma", color: "#ddeeff" }),
+      line({ length: 9, enabled: false }),
+    ]);
+    expect(result?.name).toBe("EMA (premium)");
+    expect(Object.keys(result!.series)).toEqual(["EMA 5", "SMA 3"]);
+    expect(result!.colors).toEqual({ "EMA 5": "#aabbcc", "SMA 3": "#ddeeff" });
+    expect(result!.styles?.["EMA 5"]).toEqual({ width: 2, dash: "solid" });
+    const ema5 = result!.series["EMA 5"] as { t: string; value: number }[];
+    // Warm-up points are left out; the rest match the shared EMA.
+    expect(ema5).toHaveLength(CLOSES.length - 4);
+    expect(ema5[ema5.length - 1].value).toBeCloseTo(ema(CLOSES, 5)[CLOSES.length - 1]!, 10);
+  });
+
+  it("is nothing when every line is off or there are no candles", () => {
+    expect(premiumMovingAverages(bars(), [line({ enabled: false })])).toBeNull();
+    expect(premiumMovingAverages([], DEFAULT_MOVING_AVERAGES)).toBeNull();
   });
 });

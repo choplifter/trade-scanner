@@ -58,3 +58,23 @@ export function applyMovingAverages(
     indicator.name === MA_INDICATOR ? { ...indicator, series, colors, study, styles } : indicator,
   );
 }
+
+/** The premium chart's moving averages: the same lines as Settings sets
+ * for every chart (lengths, EMA/SMA, colours, weight), over the premium's
+ * own candles. Its name stays "EMA (premium)" -- the Levels toggle is
+ * keyed on it -- while each line says what it is. Null when every line is
+ * switched off or there are no candles. */
+export const PREMIUM_MA_INDICATOR = "EMA (premium)";
+
+export function premiumMovingAverages(bars: Bar[], lines: MovingAverageLine[]): IndicatorResult | null {
+  if (bars.length === 0) return null;
+  const { series, colors, study, styles } = movingAverageSeries(bars, lines);
+  if (Object.keys(series).length === 0) return null;
+  // A line still warming up has no value yet; the premium series leaves
+  // those points out rather than handing the chart nulls.
+  const trimmed: IndicatorResult["series"] = {};
+  for (const [name, points] of Object.entries(series)) {
+    trimmed[name] = (points as { t: string; value: number | null }[]).filter((p) => p.value != null);
+  }
+  return { name: PREMIUM_MA_INDICATOR, kind: "series", series: trimmed, colors, study, styles } as IndicatorResult;
+}
