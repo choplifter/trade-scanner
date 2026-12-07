@@ -1,10 +1,18 @@
 import { useMemo, useState } from "react";
 
 import { importBarchartScreen, listBarchartScreens } from "../../api/options";
-import type { BarchartImportResponse, BarchartScreenFile, BarchartScreenRow, LoadableStructure } from "../../types/options";
+import type {
+  BarchartImportResponse,
+  BarchartScreenFile,
+  BarchartScreenRow,
+  LoadableStructure,
+  OptimizerOutlook,
+  Strategy,
+} from "../../types/options";
 import { formatExpiry } from "../../utils/occ";
 import { NATENBERG, withBook } from "./bookRefs";
 import { withGloss } from "./glossary";
+import { requestOptimizer } from "./optimizerIntent";
 import { requestTicket } from "./ticketIntent";
 
 interface BarchartImportPanelProps {
@@ -53,6 +61,17 @@ function toBe(pctValue: number | null | undefined, sigma: number | null | undefi
   return sigma == null ? text : `${text} · ${Math.abs(sigma).toFixed(1)}σ`;
 }
 
+/** The view a Barchart structure stands for, which sets the Optimizer's
+ * target: the condor bets on the range, the verticals on their side. */
+const OUTLOOK: Partial<Record<Strategy, OptimizerOutlook>> = {
+  iron_condor: "neutral",
+  iron_butterfly: "neutral",
+  bull_put: "bullish",
+  bull_call: "bullish",
+  bear_call: "bearish",
+  bear_put: "bearish",
+};
+
 function strikes(row: BarchartScreenRow): string {
   return row.legs
     .map((l) => `${l.side === "sell" ? "-" : "+"}${l.strike}${l.kind === "put" ? "P" : "C"}`)
@@ -61,7 +80,8 @@ function strikes(row: BarchartScreenRow): string {
 
 /** Barchart option-screener exports from the Downloads folder, set beside
  * our own numbers for the same structures -- backend
- * app/options/barchart_screener.py. A Ticket button loads a row's spread. */
+ * app/options/barchart_screener.py. A Ticket button loads a row's spread; Optimize ranks it against the
+ * Optimizer's own on the same expiry. */
 export function BarchartImportPanel({ onSelectSymbol }: BarchartImportPanelProps) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<BarchartScreenFile[] | null>(null);
@@ -133,6 +153,34 @@ export function BarchartImportPanel({ onSelectSymbol }: BarchartImportPanelProps
     const structure: LoadableStructure = { strategy: row.strategy, ticket: row.ticket };
     onSelectSymbol?.(row.symbol);
     requestTicket({ symbol: row.symbol, structure });
+  };
+
+  // The row's strikes travel pinned, as on a Screener row: the Optimizer
+  // keeps a card for Barchart's pick and ranks its own alternatives on the
+  // same expiry beside it.
+  const optimize = (row: BarchartScreenRow) => {
+    if (!row.strategy) return;
+    const strategy = row.strategy;
+    const pinnedStrikes = row.legs.map((l) => l.strike);
+    const o = row.ours;
+    const reason = [
+      "Barchart import",
+      row.loss_prob != null ? `loss BC ${pct(row.loss_prob)}` : null,
+      o?.loss_prob_skew != null ? `ours skew ${pct(o.loss_prob_skew)}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    onSelectSymbol?.(row.symbol);
+    requestOptimizer({
+      symbol: row.symbol,
+      outlook: OUTLOOK[strategy] ?? "neutral",
+      reason,
+      request: {
+        strategies: [strategy],
+        horizon_expiry: row.expiry,
+        pinned: pinnedStrikes.length ? { strategy, expiry: row.expiry, strikes: pinnedStrikes } : null,
+      },
+    });
   };
 
   return (
@@ -259,6 +307,16 @@ export function BarchartImportPanel({ onSelectSymbol }: BarchartImportPanelProps
                           {r.ticket && (
                             <button type="button" className="row-action" onClick={() => loadTicket(r)} title="Load this structure into the spread ticket">
                               Ticket
+                            </button>
+                          )}
+                          {r.strategy && (
+                            <button
+                              type="button"
+                              className="row-action"
+                              onClick={() => optimize(r)}
+                              title="Rank the structures for this symbol in the Optimizer on this expiry, with Barchart's strikes kept as their own card"
+                            >
+                              Optimize
                             </button>
                           )}
                         </td>
