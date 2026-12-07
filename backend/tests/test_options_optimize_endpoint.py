@@ -680,4 +680,21 @@ def test_a_pinned_structure_keeps_its_card_whatever_the_ranking():
 def test_a_pinned_structure_that_is_not_priced_is_said_so():
     pin = {"strategy": "bull_put", "expiry": NEAR, "strikes": [40.0, 41.0]}
     body = _run(_Service(), _req(strategies=["bull_put"], pinned=pin))
-    assert any("not among the structures priced here" in w for w in body["warnings"])
+    assert any("could not be priced here" in w and "no two-sided quote" in w for w in body["warnings"])
+
+
+def test_a_pinned_condor_off_the_enumerated_grid_is_priced_from_the_full_chain():
+    """Barchart's condors: short strikes far outside the delta band and the
+    strike window, on uneven wings wider than the enumeration builds. The
+    pin is built from its strikes and read off the whole chain."""
+
+    class _WideChain(_Service):
+        async def chain(self, underlying, expiry):
+            self.chain_calls.append(expiry)
+            return _chain(expiry, strikes=range(60, 141))
+
+    pin = {"strategy": "iron_condor", "expiry": NEAR, "strikes": [80.0, 88.0, 112.0, 125.0]}
+    body = _run(_WideChain(), _req(strategies=["iron_condor"], target_low=100.0, pinned=pin))
+    held = [r for r in body["results"] + body["rejected"] if r.get("pinned") or "125" in r["legs_label"]]
+    assert held, body["warnings"]
+    assert not any("could not be priced" in w for w in body["warnings"])

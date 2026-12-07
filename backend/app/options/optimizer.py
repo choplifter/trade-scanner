@@ -313,6 +313,30 @@ def _leg(kind: str, strike: float, side: str, *, ratio: int = 1, expiry: date | 
     return TicketLeg(kind=kind, strike=strike, side=side, ratio=ratio, expiry=expiry)
 
 
+def pinned_raw(strategy: str, expiry: date, strikes: list[float]) -> RawCandidate | None:
+    """A named structure built from its strikes alone, in the leg order
+    enumerate_candidates emits -- for a pin the enumeration never reaches:
+    Barchart's condors sell strikes far outside CONDOR_SHORT_DELTA, on
+    uneven wings wider than CONDOR_WING_WIDTHS. None for a family whose
+    legs the strikes do not settle."""
+    ks = sorted(strikes)
+    shapes: dict[str, tuple[tuple[str, str], ...]] = {
+        "iron_condor": (("put", "buy"), ("put", "sell"), ("call", "sell"), ("call", "buy")),
+        "bull_put": (("put", "buy"), ("put", "sell")),
+        "bear_put": (("put", "sell"), ("put", "buy")),
+        "bull_call": (("call", "buy"), ("call", "sell")),
+        "bear_call": (("call", "sell"), ("call", "buy")),
+        "long_call": (("call", "buy"),),
+        "long_put": (("put", "buy"),),
+        "covered_call": (("call", "sell"),),
+        "cash_secured_put": (("put", "sell"),),
+    }
+    shape = shapes.get(strategy)
+    if shape is None or len(ks) != len(shape) or len(set(ks)) != len(ks):
+        return None
+    return RawCandidate(strategy, expiry, tuple(_leg(kind, k, side) for (kind, side), k in zip(shape, ks)))
+
+
 # --- enumeration -----------------------------------------------------------------
 
 

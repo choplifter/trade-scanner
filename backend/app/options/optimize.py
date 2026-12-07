@@ -30,6 +30,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.ai.options_context import _chain_block, pick_expiries
+from app.ai.options_resolve import _quote_payload
 from app.options.chain import ExpiryInfo
 from app.options.custom import chance_of_touch, nearest_breakeven
 from app.options.distribution import Distribution
@@ -51,6 +52,7 @@ from app.options.optimizer import (
     enumerate_candidates,
     filter_and_rank,
     legs_label,
+    pinned_raw,
     position_pnl,
     price_candidate,
     rank_score,
@@ -271,6 +273,53 @@ def _alive(e: ExpiryInfo, now: datetime | None) -> bool:
     return now is not None and e.dte == 0 and years_between(now, e.expiry) > 0
 
 
+_PINNED_MISSES = {
+    "no_market": "a leg has no two-sided quote in today's chain",
+    "wrong_way_market": "its legs price the wrong way round (a credit structure quoted at a debit)",
+    "risk_shape": "its strikes do not make the shape its family names",
+}
+
+
+def _price_pinned(
+    pin: PinnedStructure,
+    chains: list,
+    rows_by_expiry: dict[date, list[dict]],
+    spot: float,
+    target: Target,
+    horizon: datetime,
+    *,
+    sigma: float | None,
+    years: float | None,
+    dist,
+) -> Candidate | str:
+    """The pinned structure priced off the full chain, for a pin the
+    enumeration did not reach: its strikes may lie outside the window
+    condense_chain keeps (Barchart sells 40 % out of the money), and the
+    enumeration only builds condors on its own delta band and wing widths.
+    The legs are read straight from the chain -- the liquidity filter set
+    aside, since the preview and the cross rules judge the fill anyway.
+    Returns the reason, in words, when it cannot be priced."""
+    raw = pinned_raw(pin.strategy, pin.expiry, pin.strikes)
+    if raw is None:
+        return "its strikes do not name the legs of this family"
+    chain = next((c for c in chains if c.expiry == pin.expiry), None)
+    if chain is None:
+        return "its expiry is not among those loaded for this horizon"
+    wanted = {leg.strike for leg in raw.legs}
+    extra = [
+        {
+            "strike": row.strike,
+            "call": _quote_payload(row.call) if row.call is not None else None,
+            "put": _quote_payload(row.put) if row.put is not None else None,
+        }
+        for row in chain.rows
+        if row.strike in wanted
+    ]
+    rows = {**rows_by_expiry, pin.expiry: [*extra, *(r for r in rows_by_expiry.get(pin.expiry, []) if r["strike"] not in wanted)]}
+    priced = price_candidate(raw, rows, spot, target, horizon, sigma=sigma, years=years, dist=dist)
+    return priced if isinstance(priced, Candidate) else _PINNED_MISSES.get(priced, priced)
+
+
 def choose_expiries(infos: list[ExpiryInfo], horizon: date, today: date, now: datetime | None = None) -> list[date]:
     """The horizon's own expiry when it is listed, plus the listed expiries
     nearest the offsets after it -- never one before the horizon, since a
@@ -405,7 +454,7 @@ async def optimize_structures(
     if not expiries:
         raise OrderRejected(f"No listed expiry on or after {horizon.isoformat()} for {underlying}", field="horizon")
 
-    rows_by_expiry_payload, _strikes, _chains = await _chain_block(
+    rows_by_expiry_payload, _strikes, chains = await _chain_block(
         service, underlying, expiries, today, strike_pct_range=req.strike_pct_range, max_strikes=OPTIMIZER_MAX_STRIKES
     )
     rows_by_expiry = {expiry: block["strikes"] for expiry, block in rows_by_expiry_payload.items()}
@@ -494,11 +543,17 @@ async def optimize_structures(
     # ranking and the width floor made of it.
     pinned = next((c for c in candidates if req.pinned is not None and req.pinned.matches(c)), None)
     if req.pinned is not None and pinned is None:
-        warnings.append(
-            f"The screened {STRATEGY_LABELS.get(req.pinned.strategy, req.pinned.strategy)} "
-            f"({'/'.join(f'{s:g}' for s in req.pinned.strikes)}, {req.pinned.expiry.isoformat()}) "
-            "is not among the structures priced here -- its strikes are outside this chain's window, or a leg is unquoted."
+        built = _price_pinned(
+            req.pinned, chains, rows_by_expiry, spot, target, horizon_moment, sigma=sigma, years=years, dist=dist
         )
+        if isinstance(built, Candidate):
+            pinned = built
+        else:
+            warnings.append(
+                f"The screened {STRATEGY_LABELS.get(req.pinned.strategy, req.pinned.strategy)} "
+                f"({'/'.join(f'{s:g}' for s in req.pinned.strikes)}, {req.pinned.expiry.isoformat()}) "
+                f"could not be priced here: {built}."
+            )
     if pinned is not None and not any(c is pinned for c in finalists):
         finalists = [pinned, *finalists]
 
