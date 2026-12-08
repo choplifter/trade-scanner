@@ -264,3 +264,34 @@ def test_the_widest_wing_is_the_risk_of_the_structure():
     from app.options.barchart_screener import widest_wing
 
     assert widest_wing(_condor_row()) == 0.5
+
+
+def test_the_optimizer_precheck_stops_a_row_the_optimizer_would_turn_away():
+    """Optimize on an import row is offered only where the Optimizer would
+    keep Barchart's structure: priced at the mid the right way round, and
+    within its cross rules."""
+    from app.options.barchart_screener import optimizer_precheck
+    from app.options.chain import Chain, LegQuote, StrikeRow
+
+    expiry = date(2026, 11, 20)
+
+    def q(kind, k, bid, ask):
+        return LegQuote(symbol=f"{kind}{k}", strike=k, kind=kind, expiry=expiry, bid=bid, ask=ask, mid=(bid + ask) / 2,
+                        last=bid, bid_size=1, ask_size=1, delta=None, gamma=None, theta=None, iv=0.3, open_interest=1, tradable=True)
+
+    def chain(far_put):
+        rows = [StrikeRow(170.0, None, far_put), StrikeRow(185.0, None, q("put", 185.0, 0.80, 0.86)),
+                StrikeRow(305.0, q("call", 305.0, 0.20, 0.24), None), StrikeRow(320.0, q("call", 320.0, 0.10, 0.13), None)]
+        return Chain(underlying="NVDA", expiry=expiry, spot=233.0, feed="opra", as_of=None, rows=rows)
+
+    nvda = parse(CONDOR)[0][0]
+    before = date(2026, 11, 1)
+    assert optimizer_precheck(nvda, chain(q("put", 170.0, 0.40, 0.45)), before) == {"go": True, "reason": None}
+
+    wide = optimizer_precheck(nvda, chain(q("put", 170.0, 0.10, 0.80)), before)
+    assert not wide["go"] and "to cross" in wide["reason"]
+
+    unquoted = optimizer_precheck(nvda, chain(q("put", 170.0, 0.0, 0.0)), before)
+    assert not unquoted["go"] and "170 put" in unquoted["reason"]
+
+    assert optimizer_precheck(nvda, chain(q("put", 170.0, 0.40, 0.45)), date(2026, 11, 21))["reason"] == "expired"

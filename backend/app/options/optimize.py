@@ -357,6 +357,37 @@ def atm_sigma(rows: list[dict], spot: float) -> float | None:
     return sum(ivs) / len(ivs) if ivs else None
 
 
+def cross_rejection(
+    cross: float | None,
+    cross_total: float,
+    risk: float,
+    pnl_min: float,
+    *,
+    max_cross: float = DEFAULT_MAX_CROSS_FRACTION,
+    max_of_risk: float = DEFAULT_MAX_CROSS_OF_RISK,
+) -> str | None:
+    """Why a card is turned away for what crossing the market costs, or None.
+    `cross` is the natural's distance from the mid as a share of the mid,
+    `cross_total` that distance in dollars for the whole package. Both
+    rules answer to the same knob: at 1.0 the caller has asked to see
+    everything the market quotes, wide or not. Shared with the Barchart
+    import's pre-check, so a row it lets through is one the Optimizer keeps."""
+    if max_cross >= 1.0:
+        return None
+    # A card whose numbers only exist at a mid nobody trades at is worse
+    # than no card.
+    if cross is not None and cross > max_cross:
+        return f"costs {cross:.0%} of its own price to cross -- quoted too wide to fill near these numbers"
+    if risk > 0 and cross_total > risk * max_of_risk:
+        return (
+            f"crossing the market costs {cross_total:,.0f}, {cross_total / risk:.0%} of the "
+            f"{risk:,.0f} it puts up -- priced at a mid this package will not fill near"
+        )
+    if risk > 0 and pnl_min > 0 and pnl_min - cross_total <= 0:
+        return f"crossing the market costs {cross_total:,.0f}, more than the {pnl_min:,.0f} it makes at the target"
+    return None
+
+
 def _repriced(
     cand: Candidate,
     spread,
@@ -615,48 +646,16 @@ async def optimize_structures(
             if spread.net_natural is not None and spread.net_mid:
                 cross = abs(spread.net_natural - spread.net_mid) / abs(spread.net_mid)
             max_cross = DEFAULT_MAX_CROSS_FRACTION if req.max_cross_fraction is None else req.max_cross_fraction
-            # 1.0 is the off switch, not a 100 % threshold: a caller asking
-            # for everything the market quotes gets it, wide or not.
-            if cross is not None and max_cross < 1.0 and cross > max_cross:
-                rejected.append(
-                    {
-                        "strategy": cand.strategy,
-                        "strategy_label": cand.label,
-                        "expiry": cand.expiry.isoformat(),
-                        "legs_label": cand.legs_label(),
-                        "rejected_because": (
-                            f"costs {cross:.0%} of its own price to cross -- quoted too wide to fill near these numbers"
-                        ),
-                    }
-                )
-                continue
-            # Both cross rules answer to the same knob: at 1.0 the caller
-            # has asked to see everything the market quotes, wide or not.
             max_of_risk = DEFAULT_MAX_CROSS_OF_RISK if req.max_cross_of_risk is None else req.max_cross_of_risk
-            if max_cross < 1.0 and risk > 0 and cross_total > risk * max_of_risk:
+            too_wide = cross_rejection(cross, cross_total, risk, pnl_min, max_cross=max_cross, max_of_risk=max_of_risk)
+            if too_wide is not None:
                 rejected.append(
                     {
                         "strategy": cand.strategy,
                         "strategy_label": cand.label,
                         "expiry": cand.expiry.isoformat(),
                         "legs_label": cand.legs_label(),
-                        "rejected_because": (
-                            f"crossing the market costs {cross_total:,.0f}, {cross_total / risk:.0%} of the "
-                            f"{risk:,.0f} it puts up -- priced at a mid this package will not fill near"
-                        ),
-                    }
-                )
-                continue
-            if max_cross < 1.0 and risk > 0 and pnl_min > 0 and pnl_min - cross_total <= 0:
-                rejected.append(
-                    {
-                        "strategy": cand.strategy,
-                        "strategy_label": cand.label,
-                        "expiry": cand.expiry.isoformat(),
-                        "legs_label": cand.legs_label(),
-                        "rejected_because": (
-                            f"crossing the market costs {cross_total:,.0f}, more than the {pnl_min:,.0f} it makes at the target"
-                        ),
+                        "rejected_because": too_wide,
                     }
                 )
                 continue

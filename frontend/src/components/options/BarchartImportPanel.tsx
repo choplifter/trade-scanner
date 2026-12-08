@@ -309,7 +309,11 @@ export function BarchartImportPanel({ onSelectSymbol }: BarchartImportPanelProps
                               Ticket
                             </button>
                           )}
-                          {r.strategy && (
+                          {r.strategy && r.ours?.optimizer?.go === false ? (
+                            <span className="order-hint" title={`The Optimizer would turn this structure away: ${r.ours.optimizer.reason ?? ""}`}>
+                              no-go
+                            </span>
+                          ) : r.strategy && (
                             <button
                               type="button"
                               className="row-action"

@@ -303,6 +303,59 @@ MAX_CHAINS = 40
 CHAIN_CONCURRENCY = 6
 
 
+def optimizer_precheck(row: ScreenRow, chain, today: date) -> dict:
+    """Whether Optimize on this row would keep Barchart's structure as a card:
+    {"go": bool, "reason": str | None}. The Optimizer's own gates for a
+    pinned structure, run on the chain the import already holds -- the
+    structure built from its strikes (optimizer.pinned_raw), priced at the
+    mid the right way round, then the cross rules it applies after the
+    preview (optimize.cross_rejection) at their defaults. The broker preview
+    itself is not run: a row this lets through can still be turned away by
+    the preview, but one it stops would be turned away there too."""
+    from app.options.optimize import cross_rejection
+    from app.options.models import DEBIT_STRATEGIES
+    from app.options.optimizer import pinned_raw
+    from app.options.pricing import spread_risk
+    from app.trading.errors import OrderRejected
+
+    def nogo(reason: str) -> dict:
+        return {"go": False, "reason": reason}
+
+    if row.expiry < today:
+        return nogo("expired")
+    strategy = classify(row.legs)
+    raw = pinned_raw(strategy, row.expiry, [l.strike for l in row.legs]) if strategy else None
+    if raw is None:
+        return nogo("not a structure the Optimizer builds")
+    mid = natural = 0.0
+    for leg in raw.legs:
+        quote = chain.quote(leg.kind, leg.strike)
+        if quote is None or not quote.mid or quote.mid <= 0:
+            return nogo(f"the {leg.strike:g} {leg.kind} has no two-sided quote")
+        sign = 1 if leg.side == "buy" else -1
+        mid += sign * quote.mid
+        crossed = quote.ask if leg.side == "buy" else quote.bid
+        if crossed is None or crossed <= 0:
+            return nogo(f"the {leg.strike:g} {leg.kind} has no {'ask' if leg.side == 'buy' else 'bid'}")
+        natural += sign * crossed
+    debit = strategy in DEBIT_STRATEGIES
+    if (debit and mid <= 0) or (not debit and mid >= 0):
+        return nogo("its legs price the wrong way round at the mid")
+    price = round(abs(mid), 2)
+    try:
+        risk = spread_risk(strategy, tuple(leg.strike for leg in raw.legs), price, 1, stock_price=chain.spot)
+    except OrderRejected:
+        return nogo("its strikes do not make the shape its family names")
+    at_risk = risk.collateral if risk.collateral > 0 else (risk.max_loss or 0.0)
+    cross_total = abs(natural - mid) * 100
+    cross = abs(natural - mid) / abs(mid)
+    # The P/L at the target is the Optimizer's; the most the structure can
+    # make stands in for it, which only ever lets a row through.
+    best = risk.max_profit if risk.max_profit is not None else price * 100
+    why = cross_rejection(cross, cross_total, at_risk, best)
+    return nogo(why) if why else {"go": True, "reason": None}
+
+
 async def enrich(
     rows: list[ScreenRow],
     service,
@@ -469,6 +522,7 @@ async def enrich(
                 ours["to_breakeven_sigma"] = round(math.log(nearest / chain.spot) / sigma, 2) if sigma else None
         checks = checks_for(ours, row, net)
         judged = [c["passed"] for c in checks if c["passed"] is not None]
+        ours["optimizer"] = optimizer_precheck(row, chain, today)
         ours["checks"] = checks
         ours["passed"] = bool(judged) and all(judged)
         ours["score"] = sum(1 for p in judged if p)

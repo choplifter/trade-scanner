@@ -1322,6 +1322,9 @@ export interface BarchartScreenRow {
     worst_quote?: number | null;
     to_breakeven_pct?: number | null;
     to_breakeven_sigma?: number | null;
+    /** Whether Optimize would keep this structure as a card: the
+     * Optimizer's own gates run on the import's chain (no broker preview). */
+    optimizer?: { go: boolean; reason: string | null };
     /** The screen's verdict: each check, and whether all known ones pass. */
     checks?: { key: string; label: string; passed: boolean | null; detail: string }[];
     passed?: boolean;
