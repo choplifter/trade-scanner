@@ -280,7 +280,9 @@ _PINNED_MISSES = {
 }
 
 
-def _price_pinned(
+async def _price_pinned(
+    service,
+    underlying: str,
     pin: PinnedStructure,
     chains: list,
     rows_by_expiry: dict[date, list[dict]],
@@ -306,6 +308,19 @@ def _price_pinned(
     if chain is None:
         return "its expiry is not among those loaded for this horizon"
     wanted = {leg.strike for leg in raw.legs}
+    if not wanted <= {row.strike for row in chain.rows} and spot:
+        # The chain was fetched at the default width around the spot;
+        # Barchart's legs reach 40 % out. Fetched again as wide as they
+        # need, the way the import fetches it (STRIKE_WIDTHS).
+        from app.options.chain_fetch import STRIKE_WIDTHS
+
+        need = max(abs(k / spot - 1) for k in wanted) + 0.01
+        width = next((w for w in STRIKE_WIDTHS if w >= need), STRIKE_WIDTHS[-1])
+        try:
+            chain = await service.chain(underlying, pin.expiry, width)
+        except Exception:
+            logger.warning("Optimizer: the wider %s chain for the pinned structure failed", underlying, exc_info=True)
+            return "its strikes lie outside the loaded chain, and the wider one could not be fetched"
     extra = [
         {
             "strike": row.strike,
@@ -574,8 +589,9 @@ async def optimize_structures(
     # ranking and the width floor made of it.
     pinned = next((c for c in candidates if req.pinned is not None and req.pinned.matches(c)), None)
     if req.pinned is not None and pinned is None:
-        built = _price_pinned(
-            req.pinned, chains, rows_by_expiry, spot, target, horizon_moment, sigma=sigma, years=years, dist=dist
+        built = await _price_pinned(
+            service, underlying, req.pinned, chains, rows_by_expiry, spot, target, horizon_moment,
+            sigma=sigma, years=years, dist=dist,
         )
         if isinstance(built, Candidate):
             pinned = built

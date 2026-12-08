@@ -84,7 +84,7 @@ class _Service:
             "expiries": [ExpiryInfo(expiry=e, dte=(e - TODAY).days, contract_count=40).to_dict() for e in self._expiries],
         }
 
-    async def chain(self, underlying, expiry):
+    async def chain(self, underlying, expiry, width=None):
         self.chain_calls.append(expiry)
         return _chain(expiry)
 
@@ -689,12 +689,18 @@ def test_a_pinned_condor_off_the_enumerated_grid_is_priced_from_the_full_chain()
     pin is built from its strikes and read off the whole chain."""
 
     class _WideChain(_Service):
-        async def chain(self, underlying, expiry):
-            self.chain_calls.append(expiry)
-            return _chain(expiry, strikes=range(60, 141))
+        """As the real feed: the default width reaches 10 % around the
+        spot, the far strikes only when asked for a wider chain."""
+
+        async def chain(self, underlying, expiry, width=0.10):
+            self.chain_calls.append((expiry, width))
+            reach = round(SPOT * width)
+            return _chain(expiry, strikes=range(int(SPOT) - reach, int(SPOT) + reach + 1))
 
     pin = {"strategy": "iron_condor", "expiry": NEAR, "strikes": [80.0, 88.0, 112.0, 125.0]}
-    body = _run(_WideChain(), _req(strategies=["iron_condor"], target_low=100.0, pinned=pin))
+    service = _WideChain()
+    body = _run(service, _req(strategies=["iron_condor"], target_low=100.0, pinned=pin))
     held = [r for r in body["results"] + body["rejected"] if r.get("pinned") or "125" in r["legs_label"]]
     assert held, body["warnings"]
     assert not any("could not be priced" in w for w in body["warnings"])
+    assert (NEAR, 0.50) in service.chain_calls, "fetched again as wide as the pin's legs reach"
