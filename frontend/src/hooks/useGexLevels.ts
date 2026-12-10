@@ -156,7 +156,9 @@ export function gexLevelsFrom(reading: GexSymbolReading | null): IndicatorResult
   }
 
   if (Object.keys(series).length === 0) return null;
-  return { name: "GEX", kind: "level", series, colors };
+  // Solid, so the month's walls read apart from the nearest expiry's
+  // dashed ones (nearGexLevelsFrom) -- every level line is dashed by default.
+  return { name: "GEX", kind: "level", series, colors, style: { dash: "solid" } };
 }
 
 
