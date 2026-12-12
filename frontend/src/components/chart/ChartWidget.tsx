@@ -372,7 +372,8 @@ export function ChartWidget({
     }
   }
   // While the logged-in user has a replay session, the chart switches its
-  // *intraday* bars (1m/5m/15m -- all clean multiples of replay's native
+  // *intraday* bars (1m/3m/5m/15m -- a 3m chart shows the 5m bars, see the
+  // aggregateBars call below; the others are clean multiples of replay's native
   // 5-minute resolution via aggregateBars below) to the clipped-to-as_of
   // replay source instead of live data -- see routers/replay.py's
   // /bars/{symbol} (ReplayEngine.bars_up_to). Any symbol, not just the
@@ -685,10 +686,15 @@ export function ChartWidget({
         // 1-minute), so an EMA here reads slower than its live counterpart
         // at the same nominal length; still no historical NBBO quotes, so
         // spread-derived indicators remain unavailable either way.
+        // A stock replays from 5-minute bars, so a candle size that does not
+        // divide into them (3m) shows them as they are rather than cutting
+        // each one into a misdated 3-minute bucket. A contract replays from
+        // 1-minute bars and takes any size.
+        const minutes = option.minutes ?? 1;
         return aggregateBars(
           replay.bars,
           contract ? premium.vwap : vwapFromPremarket ? replayIndicators.vwapPremarket : replayIndicators.vwap,
-          option.minutes ?? 1,
+          contract || minutes === 1 || minutes % 5 === 0 ? minutes : 5,
           contract ? [] : replayIndicators.indicators,
         );
       }

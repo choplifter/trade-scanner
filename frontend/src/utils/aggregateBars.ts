@@ -22,6 +22,7 @@ export interface TimeframeOption {
 
 export const TIMEFRAME_OPTIONS: TimeframeOption[] = [
   { key: "1m", label: "1m", kind: "intraday", minutes: 1 },
+  { key: "3m", label: "3m", kind: "intraday", minutes: 3 },
   { key: "5m", label: "5m", kind: "intraday", minutes: 5 },
   { key: "15m", label: "15m", kind: "intraday", minutes: 15 },
   { key: "1h", label: "1h", kind: "historical", alpacaTimeframe: "1Hour" },
