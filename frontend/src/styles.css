@@ -7022,8 +7022,37 @@ td.chain-side.chain-stale {
   font-weight: 700;
 }
 
-.strat-mtf-levels {
+.strat-mtf-triggers {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.strat-trigger {
+  display: grid;
+  grid-template-columns: 6.5em 5em 6.5em;
+  gap: 8px;
+  padding: 1px 4px;
+  border-radius: 3px;
   color: var(--text-secondary);
+}
+
+.strat-trigger-name {
+  font-weight: 600;
+}
+
+.strat-trigger-level,
+.strat-trigger-dist {
+  text-align: right;
+}
+
+.strat-trigger-near {
+  background: rgba(226, 185, 59, 0.16);
+  color: var(--text-primary);
+}
+
+.strat-trigger-hit .strat-trigger-dist {
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .strat-ftfc {

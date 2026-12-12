@@ -4,7 +4,7 @@ import { getSymbolStrat, type StratFramesResponse } from "../../api/http";
 import { useChartPalette } from "../../hooks/useSettings";
 import { chartSymbolOf } from "../../utils/occ";
 import { STRAT_INSIDE_COLOR, STRAT_OUTSIDE_COLOR, type StratType } from "../../utils/strat";
-import { continuity, frameRows } from "../../utils/stratMtf";
+import { continuity, frameRows, NEAR_TRIGGER, type FrameTrigger } from "../../utils/stratMtf";
 
 /** How often the table re-reads the frames. The coarse ones come from a
  * three-minute server cache; the price that colours them is the 15m's. */
@@ -58,6 +58,31 @@ export function StratMtfPanel({ symbol }: StratMtfPanelProps) {
   const typeColor = (t: StratType | null) =>
     t === "1" ? STRAT_INSIDE_COLOR : t === "3" ? STRAT_OUTSIDE_COLOR : t === "2U" ? palette.up : t === "2D" ? palette.down : undefined;
   const fmt = (v: number | null) => (v == null ? "—" : v.toFixed(2));
+  const triggerLine = (t: FrameTrigger) => {
+    const near = !t.triggered && t.distRange <= NEAR_TRIGGER;
+    const color = t.dir === "up" ? palette.up : palette.down;
+    return (
+      <div
+        key={t.dir}
+        className={`strat-trigger${t.triggered ? " strat-trigger-hit" : ""}${near ? " strat-trigger-near" : ""}`}
+        title={
+          (t.name ? `${t.name} ${t.reversal ? "reversal" : "continuation"}` : `A plain 2${t.dir === "up" ? "U" : "D"}`) +
+          (t.dir === "up" ? " above the previous high " : " below the previous low ") +
+          fmt(t.level) +
+          (t.triggered
+            ? " -- triggered: the forming candle has traded through it."
+            : ` -- ${t.distPct.toFixed(2)} % away, ${Math.round(t.distRange * 100)} % of the previous candle's range.` +
+              (near ? " Close." : ""))
+        }
+      >
+        <span className="strat-trigger-name" style={{ color }}>
+          {t.dir === "up" ? "▲" : "▼"} {t.name ?? (t.dir === "up" ? "2U" : "2D")}
+        </span>
+        <span className="strat-trigger-level">{fmt(t.level)}</span>
+        <span className="strat-trigger-dist">{t.triggered ? "✓ triggered" : `${t.distPct.toFixed(2)} %`}</span>
+      </div>
+    );
+  };
 
   return (
     <div className="widget strat-mtf">
@@ -87,7 +112,9 @@ export function StratMtfPanel({ symbol }: StratMtfPanelProps) {
               <th title="The forming candle, numbered against the candle before it">Now</th>
               <th title="The candle before, numbered against its own predecessor">Prev</th>
               <th title="Green: the price is at or above this timeframe's open. Red: below.">vs open</th>
-              <th title="The previous candle's high and low -- the levels the forming candle breaks to become a 2 or a 3">Prev H / L</th>
+              <th title="What the forming candle completes by breaking the previous candle's high (▲) or low (▼): the setup, the level, and how far the price still has to go. Highlighted when it is within 20 % of the previous candle's range.">
+                Setup · trigger · distance
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -103,9 +130,7 @@ export function StratMtfPanel({ symbol }: StratMtfPanelProps) {
                 <td style={{ color: r.green == null ? undefined : r.green ? palette.up : palette.down }}>
                   {r.green == null ? "—" : `${r.green ? "▲" : "▼"} ${fmt(r.open)}`}
                 </td>
-                <td className="strat-mtf-levels">
-                  {fmt(r.prevHigh)} / {fmt(r.prevLow)}
-                </td>
+                <td className="strat-mtf-triggers">{r.triggers.length ? r.triggers.map(triggerLine) : "—"}</td>
               </tr>
             ))}
           </tbody>

@@ -12,9 +12,10 @@ on the chart.
 from datetime import datetime, timezone
 
 #: How many candles of each frame go out: the forming one, the one it is
-#: numbered against, and the one before that (for the previous candle's
-#: own number).
-KEEP = 3
+#: numbered against, and the two before that -- the previous candle's own
+#: number, and the one before it, so the table can name the three-candle
+#: setup (2-1-2, 3-1-2, 1-2-2, 3-2-2) the forming candle would complete.
+KEEP = 4
 
 
 def bucket_minutes(bars: list, minutes: int) -> list[dict]:
