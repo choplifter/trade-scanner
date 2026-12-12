@@ -36,6 +36,8 @@ export const SYNCED_PREF_KEYS = [
   "chart:analysisTimeframes",
   // Whether the crosshair follows across charts of a symbol (utils/crosshairSync.ts).
   "chart:crosshairSync",
+  // The Strat on the charts (utils/stratSwitch.ts).
+  "chart:strat",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.

@@ -31,6 +31,8 @@ import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime
 import { SESSION_FILLS, sessionBandData, sessionBandOptions } from "./sessionBands";
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
+import { StratPrimitive } from "./stratPrimitive";
+import { stratColor, stratPatterns, stratTypes } from "../../utils/strat";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
@@ -144,6 +146,9 @@ interface CandleChartProps {
   /** The symbol whose charts share this one's crosshair (utils/
    * crosshairSync.ts); null keeps the crosshair to this chart. */
   crosshairSyncSymbol?: string | null;
+  /** The Strat (utils/strat.ts): candles coloured by type (1, 2U, 2D, 3),
+   * the number under each, and the setups named over their trigger candle. */
+  strat?: boolean;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -274,6 +279,36 @@ function toUnixSeconds(iso: string): UTCTimestamp {
 
 function barToCandle(bar: Bar): CandlestickData {
   return { time: toUnixSeconds(bar.t), open: bar.o, high: bar.h, low: bar.l, close: bar.c };
+}
+
+/** The candles, coloured by Strat type when it is on: body, border and
+ * wick all in the type's colour (a hollow rising candle keeps its empty
+ * body). Also hands the Strat labels their data, so both always describe
+ * the same candles. */
+function candlesFor(
+  bars: Bar[],
+  strat: boolean,
+  palette: ChartPalette,
+  hollow: boolean,
+  primitive: StratPrimitive | null,
+): CandlestickData[] {
+  if (!strat) {
+    primitive?.setData([], [], [], { up: palette.up, down: palette.down });
+    return bars.map(barToCandle);
+  }
+  const types = stratTypes(bars);
+  primitive?.setData(bars, types, stratPatterns(types), { up: palette.up, down: palette.down });
+  return bars.map((bar, i) => {
+    const candle = barToCandle(bar);
+    const color = stratColor(types[i], palette.up, palette.down);
+    if (!color) return candle;
+    return {
+      ...candle,
+      color: hollow && bar.c >= bar.o ? "transparent" : color,
+      borderColor: color,
+      wickColor: color,
+    };
+  });
 }
 
 function barToClose(bar: Bar): LineData {
@@ -548,6 +583,7 @@ export function CandleChart({
   onRemoveDrawing,
   onDrawToolDone,
   crosshairSyncSymbol = null,
+  strat = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Hand-drawn lines: the primitive that paints them on the price series,
@@ -567,6 +603,13 @@ export function CandleChart({
   onRemoveDrawingRef.current = onRemoveDrawing;
   const onDrawToolDoneRef = useRef(onDrawToolDone);
   onDrawToolDoneRef.current = onDrawToolDone;
+  // The bars of this render, always. barsRef (below) is only written at
+  // the end of the data effect, which can return before it.
+  const latestBarsRef = useRef(bars);
+  latestBarsRef.current = bars;
+  const stratRef = useRef(strat);
+  stratRef.current = strat;
+  const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
   const chartRef = useRef<IChartApi | null>(null);
@@ -1140,6 +1183,36 @@ export function CandleChart({
     };
   }, [chartType]);
 
+  // The Strat labels ride on the price series like the drawings, and are
+  // re-attached with it.
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new StratPrimitive();
+    series.attachPrimitive(primitive);
+    stratPrimitiveRef.current = primitive;
+    return () => {
+      stratPrimitiveRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // Already gone with the series or the chart.
+      }
+    };
+  }, [chartType]);
+
+  // Switching the Strat on or off recolours the candles in place; the data
+  // effect keeps them coloured on every tick after that. Declared after the
+  // attach above, so a fresh series gets its labels on the same commit.
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const candles = candlesFor(latestBarsRef.current, strat, paletteRef.current, hollowRef.current, stratPrimitiveRef.current);
+    if (chartType !== "line") (series as ISeriesApi<"Candlestick">).setData(candles);
+    // Only the toggle (and a new series) should trigger this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [strat, chartType]);
+
   useEffect(() => {
     barTimesRef.current = bars.map((b) => toUnixSeconds(b.t));
     drawingsPrimitiveRef.current?.setData(drawings, barTimesRef.current);
@@ -1283,7 +1356,9 @@ export function CandleChart({
     if (chartType === "line") {
       (priceSeries as ISeriesApi<"Line">).setData(bars.map(barToClose));
     } else {
-      (priceSeries as ISeriesApi<"Candlestick">).setData(bars.map(barToCandle));
+      (priceSeries as ISeriesApi<"Candlestick">).setData(
+        candlesFor(bars, stratRef.current, paletteRef.current, hollowRef.current, stratPrimitiveRef.current),
+      );
     }
     volumeSeries.setData(bars.map((bar) => barToVolume(bar, paletteRef.current)));
 
@@ -2110,7 +2185,7 @@ export function CandleChart({
       if (msg.source === self || hovering) return;
       const series = priceSeriesRef.current;
       if (!series || msg.symbol !== crosshairSyncSymbolRef.current) return;
-      const barTime = msg.point ? containingBarTime(barsRef.current, msg.point.time) : null;
+      const barTime = msg.point ? containingBarTime(latestBarsRef.current, msg.point.time) : null;
       try {
         if (msg.point && barTime != null) {
           chart.setCrosshairPosition(msg.point.price, barTime, series);

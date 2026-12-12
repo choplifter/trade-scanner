@@ -40,6 +40,7 @@ import type { ChartType, CursorMode, PositionLevels } from "./CandleChart";
 import { getStored, setStored } from "../../api/prefs";
 import { addDrawing, clearDrawings, removeDrawing, useDrawings, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { setCrosshairSync, useCrosshairSync } from "../../utils/crosshairSync";
+import { setStrat, useStrat } from "../../utils/stratSwitch";
 
 interface ChartWidgetProps {
   symbol: string | null;
@@ -255,6 +256,7 @@ export function ChartWidget({
   // One switch for every chart: whether the crosshair follows across the
   // charts of a symbol (utils/crosshairSync.ts).
   const crosshairSync = useCrosshairSync();
+  const strat = useStrat();
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
   // entry means nothing on a daily chart, and a daily pick is a sliver on a
@@ -950,6 +952,18 @@ export function ChartWidget({
           >
             ⌖ Sync
           </button>
+          <button
+            type="button"
+            className="timeframe-button"
+            aria-pressed={strat}
+            onClick={() => setStrat(!strat)}
+            title={
+              (strat ? "The Strat on (every chart). " : "The Strat off. ") +
+              "Candles coloured by type against the candle before: 1 inside (yellow), 2U up / 2D down (green / red, by range, not close), 3 outside (purple), the number under each when zoomed in. Setups are named over the candle that completes them: 2-1-2, 3-1-2, 1-2-2 (RevStrat), 3-2-2, 2-2."
+            }
+          >
+            Strat
+          </button>
           <div className="chart-type-toggle">
             <button
               type="button"
@@ -1204,6 +1218,7 @@ export function ChartWidget({
             onRemoveDrawing={onRemoveDrawing}
             onDrawToolDone={onDrawToolDone}
             crosshairSyncSymbol={crosshairSync ? symbol : null}
+            strat={strat}
           />
         )}
         {openStories.length > 0 && (
