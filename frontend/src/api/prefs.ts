@@ -34,6 +34,8 @@ export const SYNCED_PREF_KEYS = [
   "chart:drawings",
   // The analysis screen's three timeframes (components/chart/AnalysisChart.tsx).
   "chart:analysisTimeframes",
+  // Whether the crosshair follows across charts of a symbol (utils/crosshairSync.ts).
+  "chart:crosshairSync",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.

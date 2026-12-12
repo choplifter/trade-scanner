@@ -39,6 +39,7 @@ import type { ChartType, CursorMode, PositionLevels } from "./CandleChart";
 
 import { getStored, setStored } from "../../api/prefs";
 import { addDrawing, clearDrawings, removeDrawing, useDrawings, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
+import { setCrosshairSync, useCrosshairSync } from "../../utils/crosshairSync";
 
 interface ChartWidgetProps {
   symbol: string | null;
@@ -251,6 +252,9 @@ export function ChartWidget({
     [symbol],
   );
   const onDrawToolDone = useCallback(() => setDrawTool(null), []);
+  // One switch for every chart: whether the crosshair follows across the
+  // charts of a symbol (utils/crosshairSync.ts).
+  const crosshairSync = useCrosshairSync();
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
   // entry means nothing on a daily chart, and a daily pick is a sliver on a
@@ -927,6 +931,19 @@ export function ChartWidget({
             options={CURSOR_MODES}
             onChange={setCursorMode}
           />
+          <button
+            type="button"
+            className="timeframe-button"
+            aria-pressed={crosshairSync}
+            onClick={() => setCrosshairSync(!crosshairSync)}
+            title={
+              crosshairSync
+                ? "Crosshair sync on: hovering this chart shows the same moment and price on every other chart of this symbol, on any timeframe. Click to switch off (for every chart)."
+                : "Crosshair sync off: each chart keeps its crosshair to itself. Click to show it on every chart of the same symbol."
+            }
+          >
+            ⌖ Sync
+          </button>
           <div className="chart-type-toggle">
             <button
               type="button"
@@ -1180,6 +1197,7 @@ export function ChartWidget({
             onAddDrawing={onAddDrawing}
             onRemoveDrawing={onRemoveDrawing}
             onDrawToolDone={onDrawToolDone}
+            crosshairSyncSymbol={crosshairSync ? symbol : null}
           />
         )}
         {openStories.length > 0 && (

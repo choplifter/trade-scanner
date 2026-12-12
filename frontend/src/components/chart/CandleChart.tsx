@@ -31,6 +31,7 @@ import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime
 import { SESSION_FILLS, sessionBandData, sessionBandOptions } from "./sessionBands";
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
+import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
  * same bars -- the line is for seeing the shape of a move without the wicks,
@@ -140,6 +141,9 @@ interface CandleChartProps {
   /** A drawing was placed or the tool was cancelled (Esc): the caller puts
    * the tool down, the way TradingView does after each line. */
   onDrawToolDone?: () => void;
+  /** The symbol whose charts share this one's crosshair (utils/
+   * crosshairSync.ts); null keeps the crosshair to this chart. */
+  crosshairSyncSymbol?: string | null;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -543,6 +547,7 @@ export function CandleChart({
   onAddDrawing,
   onRemoveDrawing,
   onDrawToolDone,
+  crosshairSyncSymbol = null,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Hand-drawn lines: the primitive that paints them on the price series,
@@ -562,6 +567,8 @@ export function CandleChart({
   onRemoveDrawingRef.current = onRemoveDrawing;
   const onDrawToolDoneRef = useRef(onDrawToolDone);
   onDrawToolDoneRef.current = onDrawToolDone;
+  const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
+  crosshairSyncSymbolRef.current = crosshairSyncSymbol;
   const chartRef = useRef<IChartApi | null>(null);
   // Whichever series is currently drawing price. Held as one ref rather than
   // two because everything else on the chart -- the markers primitive, the
@@ -2065,6 +2072,79 @@ export function CandleChart({
     // are read for the snap itself, not watched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoScroll]);
+
+  // The crosshair shared with the other charts of this symbol: the moment
+  // and price under the mouse go out, and a crosshair hovering elsewhere is
+  // put on this chart's candle containing its moment.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const self = Symbol("chart");
+    // Set while this chart is the one being hovered, so leaving it clears
+    // the others -- and only then: a crosshair placed here from elsewhere
+    // never sends anything back.
+    let hovering = false;
+    let showingRemote = false;
+
+    const handleMove = (param: MouseEventParams<Time>) => {
+      const symbol = crosshairSyncSymbolRef.current;
+      if (!param.point) {
+        if (hovering && symbol) publishCrosshair({ source: self, symbol, point: null });
+        hovering = false;
+        return;
+      }
+      // Programmatic moves (setCrosshairPosition below) carry no source event.
+      if (!param.sourceEvent || !symbol) return;
+      const series = priceSeriesRef.current;
+      const logical = chart.timeScale().coordinateToLogical(param.point.x);
+      const price = series?.coordinateToPrice(param.point.y);
+      if (logical == null || price == null || !Number.isFinite(price)) return;
+      const time = logicalToTime(barTimesRef.current, logical);
+      if (time == null) return;
+      hovering = true;
+      showingRemote = false;
+      publishCrosshair({ source: self, symbol, point: { time, price } });
+    };
+
+    const unsubscribe = subscribeCrosshair((msg) => {
+      if (msg.source === self || hovering) return;
+      const series = priceSeriesRef.current;
+      if (!series || msg.symbol !== crosshairSyncSymbolRef.current) return;
+      const barTime = msg.point ? containingBarTime(barsRef.current, msg.point.time) : null;
+      try {
+        if (msg.point && barTime != null) {
+          chart.setCrosshairPosition(msg.point.price, barTime, series);
+          showingRemote = true;
+        } else if (showingRemote) {
+          chart.clearCrosshairPosition();
+          showingRemote = false;
+        }
+      } catch {
+        // The chart is being torn down.
+      }
+    });
+
+    chart.subscribeCrosshairMove(handleMove);
+    return () => {
+      unsubscribe();
+      try {
+        chart.unsubscribeCrosshairMove(handleMove);
+      } catch {
+        // Gone with the chart.
+      }
+    };
+  }, []);
+
+  // Switching the sync off (or to another symbol) takes down a crosshair
+  // that another chart put here.
+  useEffect(() => {
+    if (crosshairSyncSymbol) return;
+    try {
+      chartRef.current?.clearCrosshairPosition();
+    } catch {
+      // No chart yet, or already gone.
+    }
+  }, [crosshairSyncSymbol]);
 
   // The oscillator readout follows the crosshair, and falls back to the
   // latest value when the mouse leaves. Subscribed once: the chart itself is
