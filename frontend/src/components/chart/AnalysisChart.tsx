@@ -55,6 +55,7 @@ export function AnalysisChart({ slot, symbol, onSelectSymbol }: AnalysisChartPro
         onSelectSymbol={onSelectSymbol}
         initialTimeframe={loadTimeframes()[slot]}
         onTimeframeChange={onTimeframeChange}
+        chartId={`analysis_${slot + 1}`}
       />
     </div>
   );

@@ -36,7 +36,9 @@ export const SYNCED_PREF_KEYS = [
   "chart:analysisTimeframes",
   // Whether the crosshair follows across charts of a symbol (utils/crosshairSync.ts).
   "chart:crosshairSync",
-  // The Strat on the charts (utils/stratSwitch.ts).
+  // The Strat on the charts (utils/stratSwitch.ts): per chart, and the old
+  // single switch a chart not yet switched on its own still follows.
+  "chart:stratCharts",
   "chart:strat",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",

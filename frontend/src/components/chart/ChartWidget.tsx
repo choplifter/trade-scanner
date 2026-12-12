@@ -62,6 +62,10 @@ interface ChartWidgetProps {
   initialTimeframe?: string;
   /** Told whenever this chart's timeframe changes, so a caller can keep it. */
   onTimeframeChange?: (key: string) => void;
+  /** This chart's own id for its per-chart switches (the Strat, see
+   * utils/stratSwitch.ts): "chart" for the main chart, the dock panel id
+   * for the others. */
+  chartId?: string;
 }
 
 const DEFAULT_TIMEFRAME_KEY = "5m";
@@ -180,6 +184,7 @@ export function ChartWidget({
   pinned = false,
   initialTimeframe,
   onTimeframeChange,
+  chartId = "chart",
 }: ChartWidgetProps) {
   // An OCC symbol: the chart shows the contract's premium, not a stock.
   // Memoized on the symbol: a fresh object per render would give the
@@ -256,7 +261,7 @@ export function ChartWidget({
   // One switch for every chart: whether the crosshair follows across the
   // charts of a symbol (utils/crosshairSync.ts).
   const crosshairSync = useCrosshairSync();
-  const strat = useStrat();
+  const strat = useStrat(chartId);
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
   // entry means nothing on a daily chart, and a daily pick is a sliver on a
@@ -956,9 +961,9 @@ export function ChartWidget({
             type="button"
             className="timeframe-button"
             aria-pressed={strat}
-            onClick={() => setStrat(!strat)}
+            onClick={() => setStrat(chartId, !strat)}
             title={
-              (strat ? "The Strat on (every chart). " : "The Strat off. ") +
+              (strat ? "The Strat on (this chart). " : "The Strat off (this chart). ") +
               "Candles coloured by type against the candle before: 1 inside (yellow), 2U up / 2D down (green / red, by range, not close), 3 outside (purple), the number under each when zoomed in. Setups are named over the candle that completes them: 2-1-2, 3-1-2, 1-2-2 (RevStrat), 3-2-2, 2-2."
             }
           >

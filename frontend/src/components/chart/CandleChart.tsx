@@ -283,21 +283,10 @@ function barToCandle(bar: Bar): CandlestickData {
 
 /** The candles, coloured by Strat type when it is on: body, border and
  * wick all in the type's colour (a hollow rising candle keeps its empty
- * body). Also hands the Strat labels their data, so both always describe
- * the same candles. */
-function candlesFor(
-  bars: Bar[],
-  strat: boolean,
-  palette: ChartPalette,
-  hollow: boolean,
-  primitive: StratPrimitive | null,
-): CandlestickData[] {
-  if (!strat) {
-    primitive?.setData([], [], [], { up: palette.up, down: palette.down });
-    return bars.map(barToCandle);
-  }
+ * body). */
+function candlesFor(bars: Bar[], strat: boolean, palette: ChartPalette, hollow: boolean): CandlestickData[] {
+  if (!strat) return bars.map(barToCandle);
   const types = stratTypes(bars);
-  primitive?.setData(bars, types, stratPatterns(types), { up: palette.up, down: palette.down });
   return bars.map((bar, i) => {
     const candle = barToCandle(bar);
     const color = stratColor(types[i], palette.up, palette.down);
@@ -309,6 +298,18 @@ function candlesFor(
       wickColor: color,
     };
   });
+}
+
+/** The Strat labels for the same candles, after the series has them. */
+function feedStratLabels(primitive: StratPrimitive | null, bars: Bar[], strat: boolean, palette: ChartPalette) {
+  if (!primitive) return;
+  const colors = { up: palette.up, down: palette.down };
+  if (!strat) {
+    primitive.setData([], [], [], colors);
+    return;
+  }
+  const types = stratTypes(bars);
+  primitive.setData(bars, types, stratPatterns(types), colors);
 }
 
 function barToClose(bar: Bar): LineData {
@@ -607,8 +608,6 @@ export function CandleChart({
   // the end of the data effect, which can return before it.
   const latestBarsRef = useRef(bars);
   latestBarsRef.current = bars;
-  const stratRef = useRef(strat);
-  stratRef.current = strat;
   const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
@@ -1201,17 +1200,13 @@ export function CandleChart({
     };
   }, [chartType]);
 
-  // Switching the Strat on or off recolours the candles in place; the data
-  // effect keeps them coloured on every tick after that. Declared after the
-  // attach above, so a fresh series gets its labels on the same commit.
-  useEffect(() => {
-    const series = priceSeriesRef.current;
-    if (!series) return;
-    const candles = candlesFor(latestBarsRef.current, strat, paletteRef.current, hollowRef.current, stratPrimitiveRef.current);
-    if (chartType !== "line") (series as ISeriesApi<"Candlestick">).setData(candles);
-    // Only the toggle (and a new series) should trigger this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [strat, chartType]);
+  // Switching the Strat on or off goes through the data effect below, the
+  // same path as a live tick: every series set again, the price series
+  // first. Setting the price series alone on the toggle blanked the chart
+  // the first time after a load -- lightweight-charts 5.2 had the time
+  // points mapped to the price series only, so replacing its data dropped
+  // every point and left the time scale empty until the volume and VWAP
+  // series put theirs back.
 
   useEffect(() => {
     barTimesRef.current = bars.map((b) => toUnixSeconds(b.t));
@@ -1357,9 +1352,10 @@ export function CandleChart({
       (priceSeries as ISeriesApi<"Line">).setData(bars.map(barToClose));
     } else {
       (priceSeries as ISeriesApi<"Candlestick">).setData(
-        candlesFor(bars, stratRef.current, paletteRef.current, hollowRef.current, stratPrimitiveRef.current),
+        candlesFor(bars, strat, paletteRef.current, hollowRef.current),
       );
     }
+    feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", paletteRef.current);
     volumeSeries.setData(bars.map((bar) => barToVolume(bar, paletteRef.current)));
 
     vwapSeries.setData(
@@ -1489,7 +1485,7 @@ export function CandleChart({
     // toggling would blank the price until the next tick.
     barsRef.current = bars;
     barsRef.current = bars;
-  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions]);
+  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions, strat]);
 
   // Scroll a clicked backtest pick into view and pin it with an arrow. Runs
   // after the data effect above, so the bars it needs are already on the

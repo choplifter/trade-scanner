@@ -34,7 +34,7 @@ export function ChartCopyPanel({ api, initialSymbol }: ChartCopyPanelProps) {
 
   return (
     <div className="chart-copy">
-      <ChartWidget symbol={symbol} onSelectSymbol={change} pinned />
+      <ChartWidget symbol={symbol} onSelectSymbol={change} pinned chartId={api.id} />
     </div>
   );
 }
