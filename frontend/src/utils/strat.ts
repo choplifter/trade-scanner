@@ -79,8 +79,10 @@ export function stratPatterns(types: (StratType | null)[]): StratPattern[] {
   return out;
 }
 
-/** Candle colours by type, after LuxAlgo's Strat candles: the direction of
- * a 2 is its range, not its close -- a 2U that closed red is still green. */
+/** Candle colours by type -- our own scheme, not LuxAlgo's (which colours
+ * only the 2s and draws a 1 or a 3 green or red by its close): a colour
+ * each for 1 and 3, and a 2 by its range, not its close -- a 2U that
+ * closed red is still green. */
 export function stratColor(type: StratType | null, up: string, down: string): string | null {
   switch (type) {
     case "1":
