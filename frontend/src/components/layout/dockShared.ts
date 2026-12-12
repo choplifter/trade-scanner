@@ -17,7 +17,8 @@ export type DockOnlyWidgetId =
   | "options_record"
   | "analysis_1"
   | "analysis_2"
-  | "analysis_3";
+  | "analysis_3"
+  | "strat_mtf";
 
 export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "options_risk",
@@ -28,6 +29,8 @@ export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "analysis_1",
   "analysis_2",
   "analysis_3",
+  // The Strat on every timeframe (components/chart/StratMtfPanel.tsx).
+  "strat_mtf",
 ];
 
 export type DockWidgetId = WidgetId | DockOnlyWidgetId;
@@ -66,6 +69,7 @@ export const WIDGET_TITLES: Record<DockWidgetId, string> = {
   analysis_1: "Analysis · higher TF",
   analysis_2: "Analysis · middle TF",
   analysis_3: "Analysis · lower TF",
+  strat_mtf: "Strat MTF",
 };
 
 export interface DockContextValue {

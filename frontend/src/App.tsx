@@ -10,6 +10,7 @@ import { AlarmsToggle } from "./components/alarms/AlarmsToggle";
 import { LoginPage } from "./components/auth/LoginPage";
 import { AnalysisChart } from "./components/chart/AnalysisChart";
 import { ChartWidget } from "./components/chart/ChartWidget";
+import { StratMtfPanel } from "./components/chart/StratMtfPanel";
 import { SymbolInfoWidget } from "./components/chart/SymbolInfoWidget";
 import { GexPlanWidget } from "./components/gex/GexPlanWidget";
 import { formatMoney } from "./utils/format";
@@ -266,6 +267,7 @@ function AppShell({ user, onLogout }: AppShellProps) {
       analysis_1: <AnalysisChart key="analysis_1" slot={0} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
       analysis_2: <AnalysisChart key="analysis_2" slot={1} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
       analysis_3: <AnalysisChart key="analysis_3" slot={2} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
+      strat_mtf: <StratMtfPanel key="strat_mtf" symbol={selectedSymbol} />,
     }),
     [widgets, underlying, selectedSymbol, selectSymbol, tradingMode.mode],
   );

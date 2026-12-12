@@ -1,4 +1,4 @@
-import type { ScannerRow, SymbolBarsResponse } from "../types/alpaca";
+import type { Bar, ScannerRow, SymbolBarsResponse } from "../types/alpaca";
 import type { GexPlanResponse, GexResponse } from "../types/gex";
 import type { CotReading } from "../types/options";
 import type { JournalEntry, JournalResponse } from "../types/journal";
@@ -568,4 +568,15 @@ export function closePosition(symbol: string, qty?: number, confirm?: string): P
     tradingPath(`/trading/positions/${encodeURIComponent(symbol)}${suffix}`),
     confirm,
   );
+}
+
+export interface StratFramesResponse {
+  symbol: string;
+  frames: { key: string; bars: Bar[]; error?: string }[];
+}
+
+/** The last few candles of each Strat timeframe (15m .. M), bars only --
+ * see the backend's app/strat/frames.py. */
+export function getSymbolStrat(symbol: string): Promise<StratFramesResponse> {
+  return getJson<StratFramesResponse>(`/symbols/${encodeURIComponent(symbol)}/strat`);
 }

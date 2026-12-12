@@ -95,11 +95,13 @@ function buildZeroDte(api: DockviewApi) {
 
 /** Top-down analysis: the same symbol on three timeframes side by side,
  * the lines drawn on one showing on all three; the watchlist and scanner
- * beside them to change the symbol. */
+ * beside them to change the symbol, the Strat on every timeframe under
+ * those. */
 function buildAnalysis(api: DockviewApi) {
   addWidgetPanel(api, "watchlist");
   addWidgetPanel(api, "scanner", { referencePanel: "watchlist", direction: "within" });
   api.getPanel("watchlist")?.api.setActive();
+  addWidgetPanel(api, "strat_mtf", { referencePanel: "watchlist", direction: "below" }, { height: share(api, "height", 0.32) });
   addWidgetPanel(api, "analysis_1", { referencePanel: "watchlist", direction: "right" }, { width: share(api, "width", 0.85) });
   addWidgetPanel(api, "analysis_2", { referencePanel: "analysis_1", direction: "right" }, { width: share(api, "width", 0.57) });
   addWidgetPanel(api, "analysis_3", { referencePanel: "analysis_2", direction: "right" }, { width: share(api, "width", 0.28) });

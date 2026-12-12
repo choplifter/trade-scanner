@@ -18,6 +18,7 @@ from app.market_data.bars import (
     intraday_chart_lookback_start_utc,
 )
 from app.market_data.vwap import SessionVwapState
+from app.strat.frames import KEEP as STRAT_KEEP, bar_dict as strat_bar_dict, bucket_minutes
 from app.options.index_spot import INDEX_NAMES, index_spot, is_index
 from app.options.occ import try_parse_occ
 from app.symbols.info import get_symbol_info
@@ -224,6 +225,42 @@ async def get_symbol_cot(symbol: str, request: Request) -> dict:
     if cache is None:
         return {"symbol": symbol.upper(), "cot": None}
     return {"symbol": symbol.upper(), "cot": await cache.reading(symbol)}
+
+
+#: The Strat table's frames, finest first: (key, source). "15m" is built
+#: from the minute bars, the rest are HISTORICAL_TIMEFRAMES keys (cached
+#: for a few minutes by get_historical_bars, so the table's poll is cheap).
+_STRAT_FRAMES = [("15m", None), ("1h", "1Hour"), ("4h", "4Hour"), ("D", "1Day"), ("W", "1Week"), ("M", "1Month")]
+
+
+@router.get("/{symbol}/strat")
+async def get_symbol_strat(symbol: str, request: Request) -> dict:
+    """The last few candles of each Strat timeframe (app.strat.frames) --
+    only bars, no indicators, so a timeframe table costs a handful of
+    cached fetches rather than a chart load per row."""
+    symbol = symbol.upper()
+    clients = request.app.state.alpaca_clients
+    if not clients.settings.has_credentials:
+        raise HTTPException(status_code=503, detail="Alpaca credentials not configured")
+    if is_index(symbol) or try_parse_occ(symbol) is not None:
+        return {"symbol": symbol, "frames": []}
+
+    minute_bars, *historical = await asyncio.gather(
+        get_intraday_minute_bars(clients, symbol),
+        *(get_historical_bars(clients, symbol, tf) for _, tf in _STRAT_FRAMES if tf),
+        return_exceptions=True,
+    )
+    frames = []
+    hist = iter(historical)
+    for key, tf in _STRAT_FRAMES:
+        result = minute_bars if tf is None else next(hist)
+        if isinstance(result, BaseException):
+            logger.warning("strat frame %s for %s failed: %s", key, symbol, result)
+            frames.append({"key": key, "bars": [], "error": str(result)})
+            continue
+        bars = bucket_minutes(result, 15) if tf is None else [strat_bar_dict(b) for b in result]
+        frames.append({"key": key, "bars": bars[-STRAT_KEEP:]})
+    return {"symbol": symbol, "frames": frames}
 
 
 @router.get("/{symbol}/bars")
