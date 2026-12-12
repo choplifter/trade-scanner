@@ -30,6 +30,10 @@ export const SYNCED_PREF_KEYS = [
   "chart:cursorMode",
   "chart:visibleIndicators",
   "chart:visibleTradeLevels",
+  // Lines drawn by hand, per symbol (utils/chartDrawings.ts).
+  "chart:drawings",
+  // The analysis screen's three timeframes (components/chart/AnalysisChart.tsx).
+  "chart:analysisTimeframes",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.

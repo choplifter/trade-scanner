@@ -93,6 +93,18 @@ function buildZeroDte(api: DockviewApi) {
   api.getPanel("gex_plan")?.api.setActive();
 }
 
+/** Top-down analysis: the same symbol on three timeframes side by side,
+ * the lines drawn on one showing on all three; the watchlist and scanner
+ * beside them to change the symbol. */
+function buildAnalysis(api: DockviewApi) {
+  addWidgetPanel(api, "watchlist");
+  addWidgetPanel(api, "scanner", { referencePanel: "watchlist", direction: "within" });
+  api.getPanel("watchlist")?.api.setActive();
+  addWidgetPanel(api, "analysis_1", { referencePanel: "watchlist", direction: "right" }, { width: share(api, "width", 0.85) });
+  addWidgetPanel(api, "analysis_2", { referencePanel: "analysis_1", direction: "right" }, { width: share(api, "width", 0.57) });
+  addWidgetPanel(api, "analysis_3", { referencePanel: "analysis_2", direction: "right" }, { width: share(api, "width", 0.28) });
+}
+
 export interface BuiltInProfile {
   name: string;
   title: string;
@@ -115,6 +127,11 @@ export const BUILT_IN_PROFILES: readonly BuiltInProfile[] = [
     name: "0DTE",
     title: "Intraday chart, GEX plan, chain and ticket, risk chart and open spreads at once",
     build: buildZeroDte,
+  },
+  {
+    name: "Analysis",
+    title: "The symbol on three timeframes side by side; a line drawn on one shows on all three",
+    build: buildAnalysis,
   },
 ];
 

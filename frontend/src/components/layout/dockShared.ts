@@ -10,13 +10,24 @@ import { WIDGET_IDS, type WidgetId } from "../../hooks/useDashboardLayout";
  * Kept out of WidgetId on purpose -- the grid requires every WidgetId in
  * its stored layout exactly once, and panels mode has a fixed place for
  * each, so a new WidgetId would cost every saved grid. */
-export type DockOnlyWidgetId = "options_risk" | "options_screener" | "options_spreads" | "options_record";
+export type DockOnlyWidgetId =
+  | "options_risk"
+  | "options_screener"
+  | "options_spreads"
+  | "options_record"
+  | "analysis_1"
+  | "analysis_2"
+  | "analysis_3";
 
 export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "options_risk",
   "options_screener",
   "options_spreads",
   "options_record",
+  // The analysis screen's three timeframes (components/chart/AnalysisChart.tsx).
+  "analysis_1",
+  "analysis_2",
+  "analysis_3",
 ];
 
 export type DockWidgetId = WidgetId | DockOnlyWidgetId;
@@ -52,6 +63,9 @@ export const WIDGET_TITLES: Record<DockWidgetId, string> = {
   options_screener: "Options screener",
   options_spreads: "Open spreads",
   options_record: "Prediction record",
+  analysis_1: "Analysis · higher TF",
+  analysis_2: "Analysis · middle TF",
+  analysis_3: "Analysis · lower TF",
 };
 
 export interface DockContextValue {

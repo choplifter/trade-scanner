@@ -8,6 +8,7 @@ import { TradeIdeasWidget } from "./components/ai/TradeIdeasWidget";
 import { AlarmsOverlay } from "./components/alarms/AlarmsOverlay";
 import { AlarmsToggle } from "./components/alarms/AlarmsToggle";
 import { LoginPage } from "./components/auth/LoginPage";
+import { AnalysisChart } from "./components/chart/AnalysisChart";
 import { ChartWidget } from "./components/chart/ChartWidget";
 import { SymbolInfoWidget } from "./components/chart/SymbolInfoWidget";
 import { GexPlanWidget } from "./components/gex/GexPlanWidget";
@@ -262,8 +263,11 @@ function AppShell({ user, onLogout }: AppShellProps) {
         />
       ),
       options_record: <OptionsRecordPanel key="options_record" />,
+      analysis_1: <AnalysisChart key="analysis_1" slot={0} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
+      analysis_2: <AnalysisChart key="analysis_2" slot={1} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
+      analysis_3: <AnalysisChart key="analysis_3" slot={2} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
     }),
-    [widgets, underlying, selectSymbol, tradingMode.mode],
+    [widgets, underlying, selectedSymbol, selectSymbol, tradingMode.mode],
   );
 
   // Shared between the panels-mode active and idle layouts below -- only

@@ -38,6 +38,7 @@ import { useChartPalette, useSettings } from "../../hooks/useSettings";
 import type { ChartType, CursorMode, PositionLevels } from "./CandleChart";
 
 import { getStored, setStored } from "../../api/prefs";
+import { addDrawing, clearDrawings, removeDrawing, useDrawings, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 
 interface ChartWidgetProps {
   symbol: string | null;
@@ -54,6 +55,11 @@ interface ChartWidgetProps {
    * (typed into the header or dropped from a scanner row) instead of
    * following the scanner's selection. */
   pinned?: boolean;
+  /** The timeframe to open on instead of Settings' default chart timeframe
+   * (the analysis screen's charts each start on their own). */
+  initialTimeframe?: string;
+  /** Told whenever this chart's timeframe changes, so a caller can keep it. */
+  onTimeframeChange?: (key: string) => void;
 }
 
 const DEFAULT_TIMEFRAME_KEY = "5m";
@@ -164,7 +170,15 @@ const CHART_TYPES: { key: ChartType; label: string; title: string }[] = [
   },
 ];
 
-export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinned = false }: ChartWidgetProps) {
+export function ChartWidget({
+  symbol,
+  focus,
+  onClearFocus,
+  onSelectSymbol,
+  pinned = false,
+  initialTimeframe,
+  onTimeframeChange,
+}: ChartWidgetProps) {
   // An OCC symbol: the chart shows the contract's premium, not a stock.
   // Memoized on the symbol: a fresh object per render would give the
   // premium levels (and so CandleChart's price lines) a new identity on
@@ -211,9 +225,32 @@ export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinne
   // The Settings dialog's chart defaults seed a chart's own state; the
   // buttons in the chart change only this chart from then on.
   const [timeframeKey, setTimeframeKey] = useState(() => {
-    const wanted = getSettings().defaultTimeframe;
+    const wanted = initialTimeframe ?? getSettings().defaultTimeframe;
     return TIMEFRAME_OPTIONS.some((o) => o.key === wanted) ? wanted : DEFAULT_TIMEFRAME_KEY;
   });
+  const onTimeframeChangeRef = useRef(onTimeframeChange);
+  onTimeframeChangeRef.current = onTimeframeChange;
+  useEffect(() => {
+    onTimeframeChangeRef.current?.(timeframeKey);
+  }, [timeframeKey]);
+
+  // Lines drawn by hand belong to the symbol, so every chart of it -- any
+  // timeframe, any panel -- shows the same ones (utils/chartDrawings.ts).
+  const drawings = useDrawings(symbol);
+  const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
+  const onAddDrawing = useCallback(
+    (drawing: NewDrawing) => {
+      if (symbol) addDrawing(symbol, drawing);
+    },
+    [symbol],
+  );
+  const onRemoveDrawing = useCallback(
+    (id: string) => {
+      if (symbol) removeDrawing(symbol, id);
+    },
+    [symbol],
+  );
+  const onDrawToolDone = useCallback(() => setDrawTool(null), []);
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
   // entry means nothing on a daily chart, and a daily pick is a sliver on a
@@ -944,6 +981,42 @@ export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinne
               {gexReading.expected_move.move.toFixed(2)}
             </span>
           )}
+          <div className="timeframe-selector" role="group" aria-label="Drawing tools">
+            <button
+              type="button"
+              className="timeframe-button"
+              aria-pressed={drawTool === "hline"}
+              disabled={!symbol}
+              onClick={() => setDrawTool((t) => (t === "hline" ? null : "hline"))}
+              title="Horizontal line: click the chart at the price. It shows on every timeframe of this symbol. Click a line to select it, Delete removes it, Esc puts the tool down."
+            >
+              ―
+            </button>
+            <button
+              type="button"
+              className="timeframe-button"
+              aria-pressed={drawTool === "trend"}
+              disabled={!symbol}
+              onClick={() => setDrawTool((t) => (t === "trend" ? null : "trend"))}
+              title="Trend line: click its start, then its end. It shows on every timeframe of this symbol, at the same times and prices. Click a line to select it, Delete removes it, Esc cancels."
+            >
+              ╱
+            </button>
+            {drawings.length > 0 && (
+              <button
+                type="button"
+                className="timeframe-button"
+                onClick={() => {
+                  if (symbol && window.confirm(`Remove all ${drawings.length} drawn line(s) on ${symbol}, on every timeframe?`)) {
+                    clearDrawings(symbol);
+                  }
+                }}
+                title={`Remove every line drawn on ${symbol ?? "this symbol"} (${drawings.length})`}
+              >
+                ✕ {drawings.length}
+              </button>
+            )}
+          </div>
           <div className="levels-dropdown" ref={levelsButtonRef}>
             <button
               type="button"
@@ -1102,6 +1175,11 @@ export function ChartWidget({ symbol, focus, onClearFocus, onSelectSymbol, pinne
             // candle per tick, about news the replayed day never had.
             news={option.kind === "intraday" && !usingReplayBars ? newsMarkers : []}
             onNewsClick={onNewsClick}
+            drawings={drawings}
+            drawTool={drawTool}
+            onAddDrawing={onAddDrawing}
+            onRemoveDrawing={onRemoveDrawing}
+            onDrawToolDone={onDrawToolDone}
           />
         )}
         {openStories.length > 0 && (

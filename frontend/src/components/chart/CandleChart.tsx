@@ -29,6 +29,8 @@ import type { ChartPalette } from "../../api/chartTheme";
 import type { Bar, IndicatorResult, IndicatorStyle } from "../../types/alpaca";
 import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime";
 import { SESSION_FILLS, sessionBandData, sessionBandOptions } from "./sessionBands";
+import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
+import { DrawingsPrimitive } from "./drawingsPrimitive";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
  * same bars -- the line is for seeing the shape of a move without the wicks,
@@ -126,6 +128,18 @@ interface CandleChartProps {
    * coarser charts, where one bar spans whole sessions and the tint would
    * describe nothing. */
   shadeSessions?: boolean;
+  /** Lines drawn by hand on this symbol (utils/chartDrawings.ts), drawn on
+   * every timeframe at the times and prices they were placed at. */
+  drawings?: Drawing[];
+  /** The drawing tool in hand: the next click(s) on the chart place a
+   * horizontal line (one click) or a trend line (two). Null: clicks select
+   * a drawn line, and Delete removes the selected one. */
+  drawTool?: DrawTool | null;
+  onAddDrawing?: (drawing: NewDrawing) => void;
+  onRemoveDrawing?: (id: string) => void;
+  /** A drawing was placed or the tool was cancelled (Esc): the caller puts
+   * the tool down, the way TradingView does after each line. */
+  onDrawToolDone?: () => void;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -501,6 +515,8 @@ function resolveStyle(style: IndicatorStyle | undefined, defaults: { width: numb
   };
 }
 
+const NO_DRAWINGS: Drawing[] = [];
+
 export function CandleChart({
   bars,
   chartType,
@@ -522,8 +538,30 @@ export function CandleChart({
   news = [],
   onNewsClick,
   shadeSessions = false,
+  drawings = NO_DRAWINGS,
+  drawTool = null,
+  onAddDrawing,
+  onRemoveDrawing,
+  onDrawToolDone,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Hand-drawn lines: the primitive that paints them on the price series,
+  // and what the click handlers (subscribed once, at mount) read.
+  const drawingsPrimitiveRef = useRef<DrawingsPrimitive | null>(null);
+  const drawingsRef = useRef<Drawing[]>(drawings);
+  drawingsRef.current = drawings;
+  const barTimesRef = useRef<number[]>([]);
+  const drawToolRef = useRef<DrawTool | null>(drawTool);
+  drawToolRef.current = drawTool;
+  // A trend line's first point, between its two clicks.
+  const pendingPointRef = useRef<DrawingPoint | null>(null);
+  const selectedDrawingRef = useRef<string | null>(null);
+  const onAddDrawingRef = useRef(onAddDrawing);
+  onAddDrawingRef.current = onAddDrawing;
+  const onRemoveDrawingRef = useRef(onRemoveDrawing);
+  onRemoveDrawingRef.current = onRemoveDrawing;
+  const onDrawToolDoneRef = useRef(onDrawToolDone);
+  onDrawToolDoneRef.current = onDrawToolDone;
   const chartRef = useRef<IChartApi | null>(null);
   // Whichever series is currently drawing price. Held as one ref rather than
   // two because everything else on the chart -- the markers primitive, the
@@ -873,7 +911,9 @@ export function CandleChart({
     // glyph-level on purpose: the markers plugin has no hit-testing of its
     // own, and the whole column is a far easier click target than an emoji.
     const handleClick = (param: { time?: Time }) => {
-      if (param.time == null) return;
+      // With a drawing tool in hand the click places a line (see the
+      // drawing effect below), it does not open the news under it.
+      if (param.time == null || drawToolRef.current) return;
       const hit = newsPinsRef.current.get(param.time as number);
       if (hit && hit.length > 0) onNewsClickRef.current?.(hit);
     };
@@ -1070,6 +1110,160 @@ export function CandleChart({
       draggingRef.current = null;
     };
   }, [chartType]);
+
+  // The hand-drawn lines ride on the price series, so they are re-attached
+  // whenever the candle/line toggle swaps it (declared after that effect,
+  // so the new series exists by the time this runs).
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new DrawingsPrimitive();
+    series.attachPrimitive(primitive);
+    primitive.setData(drawingsRef.current, barTimesRef.current);
+    primitive.setSelected(selectedDrawingRef.current);
+    drawingsPrimitiveRef.current = primitive;
+    return () => {
+      drawingsPrimitiveRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // The series (or the whole chart) is already gone: the toggle's or
+        // the unmount's cleanup ran first and took the primitive with it.
+      }
+    };
+  }, [chartType]);
+
+  useEffect(() => {
+    barTimesRef.current = bars.map((b) => toUnixSeconds(b.t));
+    drawingsPrimitiveRef.current?.setData(drawings, barTimesRef.current);
+  }, [drawings, bars]);
+
+  // Putting a tool down (or switching tools) drops a half-drawn trend line.
+  useEffect(() => {
+    if (drawTool === "trend") return;
+    pendingPointRef.current = null;
+    drawingsPrimitiveRef.current?.setPreview(null);
+  }, [drawTool]);
+
+  // Placing, selecting and deleting hand-drawn lines. Subscribed once, like
+  // the other chart handlers; everything per-render is read through refs.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    // The time and price under a pane position. The time comes from the
+    // logical (bar-index) coordinate, so a click in the empty space right of
+    // the newest candle still lands at a definite moment.
+    const pointAt = (point: { x: number; y: number } | undefined): DrawingPoint | null => {
+      const series = priceSeriesRef.current;
+      if (!series || !point) return null;
+      const price = series.coordinateToPrice(point.y);
+      const logical = chart.timeScale().coordinateToLogical(point.x);
+      if (price == null || !Number.isFinite(price) || logical == null) return null;
+      const time = logicalToTime(barTimesRef.current, logical);
+      return time == null ? null : { time: Math.round(time), price };
+    };
+
+    const select = (id: string | null) => {
+      selectedDrawingRef.current = id;
+      drawingsPrimitiveRef.current?.setSelected(id);
+    };
+
+    const handleDrawClick = (point: { x: number; y: number }) => {
+      const tool = drawToolRef.current;
+      const primitive = drawingsPrimitiveRef.current;
+      if (tool === "hline") {
+        const p = pointAt(point);
+        if (p) onAddDrawingRef.current?.({ kind: "hline", price: p.price });
+        onDrawToolDoneRef.current?.();
+        return;
+      }
+      if (tool === "trend") {
+        const p = pointAt(point);
+        if (!p) return;
+        const first = pendingPointRef.current;
+        if (!first) {
+          pendingPointRef.current = p;
+          primitive?.setPreview({ a: p, b: p });
+          return;
+        }
+        pendingPointRef.current = null;
+        primitive?.setPreview(null);
+        if (first.time !== p.time || first.price !== p.price) {
+          onAddDrawingRef.current?.({ kind: "trend", a: first, b: p });
+        }
+        onDrawToolDoneRef.current?.();
+        return;
+      }
+      select(primitive ? primitive.drawingAt(point.x, point.y) : null);
+    };
+
+    // Native clicks rather than chart.subscribeClick: the library swallows a
+    // second click that follows the first within its double-click window
+    // but lands elsewhere -- neither click nor double click is reported --
+    // which is exactly a trend line's second point placed briskly. A press
+    // that moved is a pan, not a click, and the price axis is not the pane.
+    let downAt: { x: number; y: number } | null = null;
+    const handleDrawMouseDown = (event: MouseEvent) => {
+      downAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    };
+    const handleDrawNativeClick = (event: MouseEvent) => {
+      const start = downAt;
+      downAt = null;
+      if (!start || Math.abs(event.clientX - start.x) + Math.abs(event.clientY - start.y) > 4) return;
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      if (x < 0 || x > chart.timeScale().width() || y < 0 || y > chart.paneSize(0).height) return;
+      handleDrawClick({ x, y });
+    };
+
+    const handleDrawMove = (param: MouseEventParams<Time>) => {
+      const first = pendingPointRef.current;
+      if (!first || drawToolRef.current !== "trend") return;
+      const p = pointAt(param.point);
+      if (p) drawingsPrimitiveRef.current?.setPreview({ a: first, b: p });
+    };
+
+    const handleKey = (event: KeyboardEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (event.key === "Escape") {
+        if (pendingPointRef.current || drawToolRef.current) {
+          pendingPointRef.current = null;
+          drawingsPrimitiveRef.current?.setPreview(null);
+          onDrawToolDoneRef.current?.();
+        }
+        if (selectedDrawingRef.current) select(null);
+        return;
+      }
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedDrawingRef.current) {
+        event.preventDefault();
+        onRemoveDrawingRef.current?.(selectedDrawingRef.current);
+        select(null);
+      }
+    };
+
+    const container = containerRef.current;
+    container?.addEventListener("mousedown", handleDrawMouseDown, true);
+    container?.addEventListener("click", handleDrawNativeClick);
+    chart.subscribeCrosshairMove(handleDrawMove);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      container?.removeEventListener("mousedown", handleDrawMouseDown, true);
+      container?.removeEventListener("click", handleDrawNativeClick);
+      // The chart may already be removed (the mount effect's cleanup runs
+      // first on unmount), and its api throws once it is.
+      try {
+        chart.unsubscribeCrosshairMove(handleDrawMove);
+      } catch {
+        // Gone with the chart.
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const priceSeries = priceSeriesRef.current;
@@ -1895,7 +2089,10 @@ export function CandleChart({
   // "pointer" would hide the lines and still show a crosshair cursor.
   return (
     <div className="chart-frame">
-      <div ref={containerRef} className={`chart-container cursor-${cursorMode}`} />
+      <div
+        ref={containerRef}
+        className={`chart-container cursor-${cursorMode}${drawTool ? " chart-drawing" : ""}`}
+      />
       {/* Top of the oscillator strip -- see OSCILLATOR_MARGINS. */}
       <div ref={oscillatorReadoutRef} className="chart-oscillator-readout" hidden />
     </div>

@@ -1583,6 +1583,12 @@ a.symbol-news-headline {
   cursor: crosshair;
 }
 
+/* A drawing tool in hand: the click places a line, whatever the cursor mode. */
+.chart-container.chart-drawing,
+.chart-container.chart-drawing canvas {
+  cursor: crosshair;
+}
+
 .generate-button {
   font-size: 12px;
   font-weight: 600;
