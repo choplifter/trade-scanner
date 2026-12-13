@@ -1,4 +1,4 @@
-"""Prior completed trading day's regular-session high/low/close -- PDH/PDL
+"""The prior trading day's regular-session high/low/close -- PDH/PDL
 and yesterday's close.
 
 The day-scale sibling of the weekly and monthly ranges, and the level most
@@ -14,8 +14,6 @@ Computed from the minute bars the chart request already fetched -- those
 cover ten sessions (see bars._INTRADAY_SESSION_LOOKBACK), so no extra Alpaca
 call is needed for one day back.
 """
-
-from datetime import datetime
 
 from app.market_data import session_marks
 from app.services.market_clock import ET, trading_hours_for
@@ -51,49 +49,38 @@ class _Bar:
 
 
 def compute(ctx) -> dict:
-    """Yesterday's regular-session high, low and close.
+    """The regular-session high, low and close of the day before the latest
+    trading day on the chart.
+
+    The latest trading day is read from the bars, not the wall clock: while
+    a session is running (or its premarket has printed) that is today, so
+    the lines show yesterday; after the close and over the weekend it is the
+    session just finished, so the lines show the one before it -- the prior
+    day of the candles the chart ends on, as PDH/PDL is drawn on TradingView.
+    The same answer session_marks.prior_session_range gives a strategy for
+    the session being traded.
 
     The measurement lives in app.market_data.session_marks so a strategy can
-    aim at the same number this draws. "Yesterday" is relative to a session
-    date: today while today is still running, which reproduces what
-    prior_completed_period did here before -- and once today has closed, its
-    own range becomes the prior session on the next trading date, exactly as
-    the calendar rolls.
+    aim at the same number this draws.
     """
     df = ctx.minute_bars
     if df.empty:
         return _EMPTY
 
     bars = [_Bar(row.timestamp, row.high, row.low, row.close) for row in df.itertuples()]
-    # Deliberately the wall clock, unlike premarket_range next door: this
-    # indicator's contract is "the most recently *completed* session", so
-    # after Friday's close it shows Friday. See prior_completed_period, whose
-    # docstring records why skipping the last row unconditionally is wrong,
-    # and test_picks_the_most_recently_completed_session, which pins it.
-    #
-    # Worth knowing that this makes it disagree with the level a strategy
-    # aims at: session_marks.prior_session_range answers "the day before the
-    # session being traded", which on a Saturday is Thursday, not Friday.
-    # Two different questions, both correct.
-    now = datetime.now(ET)
-    today = now.date()
-    # Once today's session is over it is the most recent finished day and
-    # the one the chart should mark -- whether or not earlier days are in
-    # the window too.
-    hours = trading_hours_for(today)
-    if hours is not None and now >= hours[1]:
-        session = [b for b in bars if hours[0] <= b.timestamp.astimezone(ET) <= hours[1]]
-        if session:
-            return {
-                "High": max(b.high for b in session),
-                "Low": min(b.low for b in session),
-                "Close": max(session, key=lambda b: b.timestamp).close,
-            }
-    high, low = session_marks.prior_session_range(bars, today)
+    trading_days = {
+        day
+        for day in {b.timestamp.astimezone(ET).date() for b in bars}
+        if trading_hours_for(day) is not None
+    }
+    if not trading_days:
+        return _EMPTY
+    current = max(trading_days)
+    high, low = session_marks.prior_session_range(bars, current)
     if high is None:
         return _EMPTY
     return {
         "High": high,
         "Low": low,
-        "Close": session_marks.prior_session_close(bars, today),
+        "Close": session_marks.prior_session_close(bars, current),
     }

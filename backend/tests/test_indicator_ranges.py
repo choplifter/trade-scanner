@@ -65,34 +65,67 @@ def test_no_bars_yields_no_levels():
     assert daily_range.compute(build_context("TEST", [], [], [])) == {"High": None, "Low": None, "Close": None}
 
 
-def test_picks_the_most_recently_completed_session():
+def _current_day_bar(day, hours_after_open=1):
+    """A regular-session print on `day`, which makes `day` the chart's latest
+    trading day -- and the day before it the one measured."""
+    return _bar(trading_hours_for(day)[0] + timedelta(hours=hours_after_open), 99.0, 1.0)
+
+
+def test_measures_the_day_before_the_latest_trading_day():
+    """After the close and over the weekend the latest session is finished,
+    yet it is still the chart's current day: its own range would just trace
+    the candles on screen. PDH/PDL is the day before."""
     older, latest = _closed_sessions(2)
     ctx = _ctx_with_sessions({older: (10.0, 9.0), latest: (20.0, 19.0)})
 
-    assert daily_range.compute(ctx) == {"High": 20.0, "Low": 19.0, "Close": 19.0}
+    assert daily_range.compute(ctx) == {"High": 10.0, "Low": 9.0, "Close": 9.0}
 
 
-def test_a_session_still_in_progress_is_excluded():
-    """The whole point of the elapsed check. A session whose close has not
-    passed yet must not be reported as the prior day's settled range."""
+def test_a_session_still_in_progress_is_the_current_day():
+    """While today trades, its wild levels must not win -- yesterday is the
+    prior day."""
     latest = _closed_sessions(1)[0]
     upcoming = _next_session_after(latest)
     ctx = _ctx_with_sessions({latest: (20.0, 19.0), upcoming: (99.0, 1.0)})
 
-    # The in-progress session's wild levels must not win.
     assert daily_range.compute(ctx) == {"High": 20.0, "Low": 19.0, "Close": 19.0}
+
+
+def test_a_premarket_print_makes_today_the_current_day():
+    """Monday at 08:00: only premarket has printed, but Friday is already
+    the prior day, not Thursday."""
+    latest = _closed_sessions(1)[0]
+    upcoming = _next_session_after(latest)
+    bars = [
+        _bar(trading_hours_for(latest)[0] + timedelta(minutes=1), 20.0, 19.0),
+        _bar(trading_hours_for(upcoming)[0] - timedelta(hours=1), 50.0, 40.0),
+    ]
+
+    assert daily_range.compute(build_context("TEST", bars, [], [])) == {
+        "High": 20.0,
+        "Low": 19.0,
+        "Close": 19.0,
+    }
+
+
+def test_a_single_session_has_no_prior_day():
+    latest = _closed_sessions(1)[0]
+    ctx = _ctx_with_sessions({latest: (20.0, 19.0)})
+
+    assert daily_range.compute(ctx) == {"High": None, "Low": None, "Close": None}
 
 
 def test_extended_hours_prints_are_excluded():
     """Premarket and afterhours are thin enough that one stray tick would
     otherwise set a high no meaningful volume traded at -- and today's
     premarket already has its own indicator."""
-    latest = _closed_sessions(1)[0]
-    market_open, market_close = trading_hours_for(latest)
+    older, latest = _closed_sessions(2)
+    market_open, market_close = trading_hours_for(older)
     bars = [
         _bar(market_open - timedelta(hours=2), 500.0, 400.0),   # premarket spike
         _bar(market_open + timedelta(minutes=1), 20.0, 19.0),   # the real session
         _bar(market_close + timedelta(hours=1), 0.5, 0.1),      # afterhours air pocket
+        _current_day_bar(latest),
     ]
 
     assert daily_range.compute(build_context("TEST", bars, [], [])) == {
@@ -103,12 +136,13 @@ def test_extended_hours_prints_are_excluded():
 
 
 def test_the_high_and_low_span_the_whole_session():
-    latest = _closed_sessions(1)[0]
-    market_open = trading_hours_for(latest)[0]
+    older, latest = _closed_sessions(2)
+    market_open = trading_hours_for(older)[0]
     bars = [
         _bar(market_open + timedelta(minutes=1), 15.0, 14.0),
         _bar(market_open + timedelta(hours=2), 22.0, 13.0),
         _bar(market_open + timedelta(hours=4), 18.0, 17.0),
+        _current_day_bar(latest),
     ]
 
     assert daily_range.compute(build_context("TEST", bars, [], [])) == {
@@ -122,13 +156,17 @@ def test_the_high_and_low_span_the_whole_session():
 
 def test_bars_on_a_non_trading_day_are_ignored():
     """Weekend/holiday timestamps have no regular session to measure, so they
-    must not become a 'prior day' of their own."""
-    latest = _closed_sessions(1)[0]
+    must become neither the current day nor a 'prior day' of their own."""
+    older, latest = _closed_sessions(2)
     market_open = trading_hours_for(latest)[0]
     saturday = market_open + timedelta(days=(5 - market_open.weekday()) % 7 or 7)
     assert trading_hours_for(saturday.date()) is None
 
-    bars = [_bar(market_open + timedelta(minutes=1), 20.0, 19.0), _bar(saturday, 77.0, 66.0)]
+    bars = [
+        _bar(trading_hours_for(older)[0] + timedelta(minutes=1), 20.0, 19.0),
+        _current_day_bar(latest),
+        _bar(saturday, 77.0, 66.0),
+    ]
 
     assert daily_range.compute(build_context("TEST", bars, [], [])) == {
         "High": 20.0,
