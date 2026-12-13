@@ -18,7 +18,8 @@ export interface StratSettings {
   /** The "|-2|3|2|" combos at the pivots. */
   combos: boolean;
   /** The setup a candle completes ("3-1-2D", "2D-2U"), on that candle. Not
-   * in LuxAlgo's script: from utils/strat.ts, as the MTF table names them. */
+   * in LuxAlgo's script, so off by default: from utils/strat.ts, as the MTF
+   * table names them. */
   setups: boolean;
   /** Among them the two-candle 2-2 reversals, the most frequent by far. */
   twoTwos: boolean;
@@ -36,7 +37,8 @@ export const DEFAULT_STRAT_SETTINGS: StratSettings = {
   pivotLength: LUX_PIVOT_LENGTH,
   numbers: true,
   combos: true,
-  setups: true,
+  // Off, so Defaults is LuxAlgo's chart and nothing more.
+  setups: false,
   twoTwos: true,
   colorCandles: true,
   outlineThrees: true,

@@ -31,12 +31,16 @@ describe("shownSetups", () => {
     { index: 5, name: "2D-2U", bullish: true, reversal: true },
   ];
 
-  it("shows every setup by default", () => {
-    expect(shownSetups(setups, DEFAULT_STRAT_SETTINGS)).toEqual(setups);
+  it("shows none by default, as LuxAlgo's script", () => {
+    expect(shownSetups(setups, DEFAULT_STRAT_SETTINGS)).toEqual([]);
+  });
+
+  it("shows every setup, 2-2 included, once switched on", () => {
+    expect(shownSetups(setups, { ...DEFAULT_STRAT_SETTINGS, setups: true })).toEqual(setups);
   });
 
   it("leaves out the 2-2 reversals alone when asked", () => {
-    expect(shownSetups(setups, { ...DEFAULT_STRAT_SETTINGS, twoTwos: false }).map((s) => s.name)).toEqual(["3-1-2D"]);
+    expect(shownSetups(setups, { ...DEFAULT_STRAT_SETTINGS, setups: true, twoTwos: false }).map((s) => s.name)).toEqual(["3-1-2D"]);
   });
 
   it("shows none with setups off, whatever the 2-2 switch says", () => {

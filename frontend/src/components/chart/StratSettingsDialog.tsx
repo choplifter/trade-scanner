@@ -25,7 +25,7 @@ const TOGGLES: { key: Toggle; label: string; hint: string; under?: Toggle }[] = 
   {
     key: "setups",
     label: "Setups",
-    hint: "The setup a candle completes, e.g. 3-1-2D, on that candle: under it if bullish, over it if bearish. Not part of LuxAlgo's script.",
+    hint: "The setup a candle completes, e.g. 3-1-2D, on that candle: under it if bullish, over it if bearish. Not part of LuxAlgo's script, so off in Defaults.",
   },
   {
     key: "twoTwos",
