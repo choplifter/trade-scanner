@@ -964,7 +964,7 @@ export function ChartWidget({
             onClick={() => setStrat(chartId, !strat)}
             title={
               (strat ? "The Strat on (this chart). " : "The Strat off (this chart). ") +
-              "Candles coloured by type against the candle before: 1 inside (yellow), 2U up / 2D down (green / red, by range, not close), 3 outside (purple), the number under each when zoomed in. Setups are named over the candle that completes them: 2-1-2, 3-1-2, 2-3-2, 1-2-2 (RevStrat), 3-2-2, 2-2."
+              "Drawn as The Strat [LuxAlgo] on TradingView: a 2 coloured teal up / red down, a 1 its wick, a 3 its range outlined (teal if it closed up, red if down), the number under the candle in teal or over it in red, and at each 14-bar pivot low / high the numbers around it (|-2|3|2|). Intraday: regular session only."
             }
           >
             Strat

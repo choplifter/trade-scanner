@@ -10,42 +10,51 @@ import type {
   Time,
 } from "lightweight-charts";
 
-import { STRAT_INSIDE_COLOR, STRAT_OUTSIDE_COLOR, type StratPattern, type StratType } from "../../utils/strat";
+import { LUX_RED, LUX_TEAL, luxSide, type LuxCombo, type LuxNum, type OhlcBar } from "../../utils/luxStrat";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
-/** Below this many pixels per candle the numbers would overlap, so only
- * the setups are labelled. */
-const MIN_SPACING_FOR_NUMBERS = 14;
+/** Below this many pixels per candle the numbers would only be a smear. */
+const MIN_SPACING_FOR_NUMBERS = 3;
+/** Gap between the candle and the first thing drawn under / over it. */
+const GAP = 3;
 
-interface Label {
+interface Text {
   x: number;
   y: number;
   text: string;
   color: string;
-  /** Above the candle (a setup) or below it (the number). */
   above: boolean;
+  size: number;
   bold: boolean;
 }
 
+interface Outline {
+  x: number;
+  top: number;
+  bottom: number;
+  width: number;
+  color: string;
+}
+
 /**
- * The Strat's labels on the price series (utils/strat.ts): each candle's
- * number under its low, and each setup's name over the high of the candle
- * that completes it. The candle colours themselves are set on the candle
- * data (CandleChart's data effect), not here.
+ * The Strat on the price series as "The Strat [LuxAlgo]" draws it (utils/
+ * luxStrat.ts): each 3's full range outlined, each candle's number under it
+ * in teal or over it in red, and the pivot combos ("|-2|3|2|") next to the
+ * pivot candle, nearer to it than the number. Candle and wick colours are
+ * set on the candle data (CandleChart's candlesFor), not here.
  */
 export class StratPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
 
-  private bars: { h: number; l: number }[] = [];
-  private types: (StratType | null)[] = [];
-  private patterns: StratPattern[] = [];
-  private up = "#26a69a";
-  private down = "#ef5350";
+  private bars: OhlcBar[] = [];
+  private nums: LuxNum[] = [];
+  private combos: LuxCombo[] = [];
 
-  private labels: Label[] = [];
+  private texts: Text[] = [];
+  private outlines: Outline[] = [];
 
   private readonly paneView: IPrimitivePaneView = {
     renderer: () => ({ draw: (target: Target) => this.draw(target) }),
@@ -63,22 +72,16 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setData(
-    bars: { h: number; l: number }[],
-    types: (StratType | null)[],
-    patterns: StratPattern[],
-    colors: { up: string; down: string },
-  ) {
+  setData(bars: OhlcBar[], nums: LuxNum[], combos: LuxCombo[]) {
     this.bars = bars;
-    this.types = types;
-    this.patterns = patterns;
-    this.up = colors.up;
-    this.down = colors.down;
+    this.nums = nums;
+    this.combos = combos;
     this.requestUpdate?.();
   }
 
   updateAllViews() {
-    const labels: Label[] = [];
+    const texts: Text[] = [];
+    const outlines: Outline[] = [];
     const chart = this.chart;
     const series = this.series;
     const range = chart?.timeScale().getVisibleLogicalRange();
@@ -86,34 +89,54 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
       const from = Math.max(0, Math.floor(range.from));
       const to = Math.min(this.bars.length - 1, Math.ceil(range.to));
       const timeScale = chart.timeScale();
-      if (timeScale.options().barSpacing >= MIN_SPACING_FOR_NUMBERS) {
-        for (let i = from; i <= to; i++) {
-          const type = this.types[i];
-          if (!type) continue;
-          const x = timeScale.logicalToCoordinate(i as Logical);
-          const y = series.priceToCoordinate(this.bars[i].l);
-          if (x == null || y == null) continue;
-          const color =
-            type === "1" ? STRAT_INSIDE_COLOR : type === "3" ? STRAT_OUTSIDE_COLOR : type === "2U" ? this.up : this.down;
-          labels.push({ x, y: y + 4, text: type, color, above: false, bold: false });
+      const spacing = timeScale.options().barSpacing;
+      // About the candle body's width, as TradingView's plotcandle outline.
+      const bodyWidth = Math.max(1, Math.floor(spacing * 0.8));
+      // plotchar's automatic size: as wide as a candle, within reason.
+      const numberSize = Math.round(Math.min(22, Math.max(8, spacing * 0.9)));
+      const comboSize = 10;
+
+      // How far the pivot combo pushes the number away from the candle.
+      const comboAt = new Map<string, LuxCombo>();
+      for (const c of this.combos) comboAt.set(`${c.index}:${c.low ? "below" : "above"}`, c);
+
+      for (let i = from; i <= to; i++) {
+        const bar = this.bars[i];
+        const x = timeScale.logicalToCoordinate(i as Logical);
+        const yHigh = series.priceToCoordinate(bar.h);
+        const yLow = series.priceToCoordinate(bar.l);
+        if (x == null || yHigh == null || yLow == null) continue;
+        const num = this.nums[i];
+        const side = luxSide(num, bar);
+        const color = side === "up" ? LUX_TEAL : LUX_RED;
+
+        if (num === 3 && side) {
+          outlines.push({ x, top: yHigh, bottom: yLow, width: bodyWidth, color });
+        }
+
+        const below = comboAt.get(`${i}:below`);
+        const above = comboAt.get(`${i}:above`);
+        if (below) {
+          texts.push({ x, y: yLow + GAP, text: below.text, color: LUX_TEAL, above: false, size: comboSize, bold: false });
+        }
+        if (above) {
+          texts.push({ x, y: yHigh - GAP, text: above.text, color: LUX_RED, above: true, size: comboSize, bold: false });
+        }
+
+        if (side && spacing >= MIN_SPACING_FOR_NUMBERS) {
+          const text = num === -2 ? "2" : String(num);
+          if (side === "up") {
+            const y = yLow + GAP + (below ? comboSize + GAP : 0);
+            texts.push({ x, y, text, color, above: false, size: numberSize, bold: false });
+          } else {
+            const y = yHigh - GAP - (above ? comboSize + GAP : 0);
+            texts.push({ x, y, text, color, above: true, size: numberSize, bold: false });
+          }
         }
       }
-      for (const p of this.patterns) {
-        if (p.index < from || p.index > to) continue;
-        const x = timeScale.logicalToCoordinate(p.index as Logical);
-        const y = series.priceToCoordinate(this.bars[p.index].h);
-        if (x == null || y == null) continue;
-        labels.push({
-          x,
-          y: y - 4,
-          text: `${p.bullish ? "▲" : "▼"} ${p.name}`,
-          color: p.bullish ? this.up : this.down,
-          above: true,
-          bold: true,
-        });
-      }
     }
-    this.labels = labels;
+    this.texts = texts;
+    this.outlines = outlines;
   }
 
   paneViews() {
@@ -121,16 +144,22 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private draw(target: Target) {
-    const labels = this.labels;
-    if (labels.length === 0) return;
+    const { texts, outlines } = this;
+    if (texts.length === 0 && outlines.length === 0) return;
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
+      ctx.lineWidth = 1;
+      for (const o of outlines) {
+        ctx.strokeStyle = o.color;
+        const left = Math.round(o.x - o.width / 2) + 0.5;
+        ctx.strokeRect(left, Math.round(o.top) + 0.5, o.width, Math.max(1, Math.round(o.bottom - o.top)));
+      }
       ctx.textAlign = "center";
-      for (const l of labels) {
-        ctx.font = `${l.bold ? "600 " : ""}10px system-ui, sans-serif`;
-        ctx.textBaseline = l.above ? "bottom" : "top";
-        ctx.fillStyle = l.color;
-        ctx.fillText(l.text, l.x, l.y);
+      for (const t of texts) {
+        ctx.font = `${t.bold ? "600 " : ""}${t.size}px system-ui, sans-serif`;
+        ctx.textBaseline = t.above ? "bottom" : "top";
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.x, t.y);
       }
       ctx.restore();
     });

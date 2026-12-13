@@ -32,7 +32,7 @@ import { SESSION_FILLS, sessionBandData, sessionBandOptions, sessionKind } from 
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
-import { stratColor, stratOver } from "../../utils/strat";
+import { LUX_RED, LUX_TEAL, luxSide, luxStratOver } from "../../utils/luxStrat";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
@@ -286,27 +286,32 @@ function barToCandle(bar: Bar): CandlestickData {
   return { time: toUnixSeconds(bar.t), open: bar.o, high: bar.h, low: bar.l, close: bar.c };
 }
 
-/** The candles, coloured by Strat type when it is on: body, border and
- * wick all in the type's colour (a hollow rising candle keeps its empty
- * body). */
-/** The Strat over the chart's bars, regular session only when asked. */
+/** The Strat over the chart's bars, LuxAlgo's way (utils/luxStrat.ts),
+ * regular session only when asked. */
 function stratFor(bars: Bar[], rthOnly: boolean) {
-  return stratOver(bars, rthOnly ? (i) => sessionKind(toUnixSeconds(bars[i].t)) === "regular" : undefined);
+  return luxStratOver(bars, rthOnly ? (i) => sessionKind(toUnixSeconds(bars[i].t)) === "regular" : undefined);
 }
 
+/** The candles, styled as "The Strat [LuxAlgo]" does when it is on: a 2
+ * coloured whole (teal up, red down), a 1 only its wick (teal or red by
+ * its close), everything else as it is -- a 3's outline is drawn by the
+ * StratPrimitive. A hollow rising candle keeps its empty body. */
 function candlesFor(
   bars: Bar[],
   strat: boolean,
   rthOnly: boolean,
-  palette: ChartPalette,
   hollow: boolean,
 ): CandlestickData[] {
   if (!strat) return bars.map(barToCandle);
-  const { types } = stratFor(bars, rthOnly);
+  const { nums } = stratFor(bars, rthOnly);
   return bars.map((bar, i) => {
     const candle = barToCandle(bar);
-    const color = stratColor(types[i], palette.up, palette.down);
-    if (!color) return candle;
+    const num = nums[i];
+    const side = luxSide(num, bar);
+    if (!side) return candle;
+    const color = side === "up" ? LUX_TEAL : LUX_RED;
+    if (num === 1) return { ...candle, wickColor: color };
+    if (num !== 2 && num !== -2) return candle;
     return {
       ...candle,
       color: hollow && bar.c >= bar.o ? "transparent" : color,
@@ -316,22 +321,15 @@ function candlesFor(
   });
 }
 
-/** The Strat labels for the same candles, after the series has them. */
-function feedStratLabels(
-  primitive: StratPrimitive | null,
-  bars: Bar[],
-  strat: boolean,
-  rthOnly: boolean,
-  palette: ChartPalette,
-) {
+/** The Strat outlines and labels for the same candles. */
+function feedStratLabels(primitive: StratPrimitive | null, bars: Bar[], strat: boolean, rthOnly: boolean) {
   if (!primitive) return;
-  const colors = { up: palette.up, down: palette.down };
   if (!strat) {
-    primitive.setData([], [], [], colors);
+    primitive.setData([], [], []);
     return;
   }
-  const { types, patterns } = stratFor(bars, rthOnly);
-  primitive.setData(bars, types, patterns, colors);
+  const { nums, combos } = stratFor(bars, rthOnly);
+  primitive.setData(bars, nums, combos);
 }
 
 function barToClose(bar: Bar): LineData {
@@ -1375,10 +1373,10 @@ export function CandleChart({
       (priceSeries as ISeriesApi<"Line">).setData(bars.map(barToClose));
     } else {
       (priceSeries as ISeriesApi<"Candlestick">).setData(
-        candlesFor(bars, strat, stratRthOnly, paletteRef.current, hollowRef.current),
+        candlesFor(bars, strat, stratRthOnly, hollowRef.current),
       );
     }
-    feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", stratRthOnly, paletteRef.current);
+    feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", stratRthOnly);
     volumeSeries.setData(bars.map((bar) => barToVolume(bar, paletteRef.current)));
 
     vwapSeries.setData(
