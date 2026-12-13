@@ -13,7 +13,9 @@ from app.market_data.bars import (
     get_option_historical_bars,
     get_option_minute_bars,
     HISTORICAL_TIMEFRAMES,
+    RTH_SESSION_TIMEFRAMES,
     get_historical_bars,
+    get_rth_session_bars,
     get_intraday_minute_bars,
     intraday_chart_lookback_start_utc,
 )
@@ -230,7 +232,8 @@ async def get_symbol_cot(symbol: str, request: Request) -> dict:
 
 #: The Strat table's frames, finest first: (key, source). "15m" is built
 #: from the minute bars, the rest are HISTORICAL_TIMEFRAMES keys (cached
-#: for a few minutes by get_historical_bars, so the table's poll is cheap).
+#: for a few minutes, so the table's poll is cheap) -- 1h and 4h the
+#: regular session's, opening at the bell (get_rth_session_bars).
 _STRAT_FRAMES = [("15m", None), ("1h", "1Hour"), ("4h", "4Hour"), ("D", "1Day"), ("W", "1Week"), ("M", "1Month")]
 
 
@@ -248,7 +251,13 @@ async def get_symbol_strat(symbol: str, request: Request) -> dict:
 
     minute_bars, *historical = await asyncio.gather(
         get_intraday_minute_bars(clients, symbol),
-        *(get_historical_bars(clients, symbol, tf) for _, tf in _STRAT_FRAMES if tf),
+        *(
+            get_rth_session_bars(clients, symbol, tf)
+            if tf in RTH_SESSION_TIMEFRAMES
+            else get_historical_bars(clients, symbol, tf)
+            for _, tf in _STRAT_FRAMES
+            if tf
+        ),
         return_exceptions=True,
     )
     frames = []
@@ -331,8 +340,13 @@ async def get_symbol_bars(
         # today's minute bars regardless, so fetch those separately. The two
         # are independent Alpaca calls -- run concurrently, same reasoning
         # as _compute_indicators' own weekly/monthly gather below.
+        # 1h/4h are the regular session's, opening at the bell, as on
+        # TradingView's RTH chart (RTH_SESSION_TIMEFRAMES). The indicators'
+        # hourly anchor stays Alpaca's clock-hour bars either way, so a
+        # level does not move with the chart's timeframe.
+        rth = timeframe in RTH_SESSION_TIMEFRAMES
         bars, minute_bars = await asyncio.gather(
-            get_historical_bars(clients, symbol, timeframe),
+            get_rth_session_bars(clients, symbol, timeframe) if rth else get_historical_bars(clients, symbol, timeframe),
             get_intraday_minute_bars(clients, symbol),
         )
         indicators = await _compute_indicators(
@@ -340,7 +354,7 @@ async def get_symbol_bars(
             symbol,
             minute_bars,
             timeframe,
-            bars if timeframe == "1Hour" else None,
+            bars if timeframe == "1Hour" and not rth else None,
             chart_bars=bars,
             state=request.app.state,
         )

@@ -1,13 +1,14 @@
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 
 from alpaca.data.enums import Adjustment
 from alpaca.data.requests import OptionBarsRequest, StockBarsRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 from app.alpaca.client import AlpacaClients
-from app.services.market_clock import ET, PREMARKET_START, _NYSE
+from app.services.market_clock import ET, PREMARKET_START, _NYSE, sessions_between
 
 # Timeframes beyond 1-minute intraday are fetched at their native Alpaca
 # resolution over a lookback long enough to fill a chart, rather than
@@ -314,3 +315,109 @@ async def get_5m_bars_multi(
     )
     bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
     return dict(bar_set.data)
+
+
+# The hour frames as TradingView's RTH chart builds them (and LuxAlgo's
+# Strat reads them): regular session only, the first candle opening at the
+# bell. Alpaca's own 1Hour/4Hour bars start on the clock hour and include
+# the extended hours -- a 09:00 hour that is half premarket -- so these are
+# bucketed here from 30-minute bars, which do align on 09:30. Hours per
+# candle in 30-minute bars: 1h = 2 (09:30, 10:30 ... 15:30, the last one
+# half an hour), 4h = 8 (09:30 and 13:30). An early close cuts the
+# session's last candle short.
+RTH_SESSION_TIMEFRAMES: dict[str, int] = {"1Hour": 2, "4Hour": 8}
+_HALF_HOUR = TimeFrame(30, TimeFrameUnit.Minute)
+
+
+@dataclass(frozen=True)
+class SessionBar:
+    """One regular-session candle -- the attributes the bar consumers read
+    off alpaca's Bar."""
+
+    symbol: str
+    timestamp: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    trade_count: float | None
+    vwap: float | None
+
+
+def bucket_regular_session(
+    bars: list, per_candle: int, sessions: dict[date, tuple[datetime, datetime]]
+) -> list[SessionBar]:
+    """30-minute bars -> candles of `per_candle` of them, counted from each
+    session's open; bars outside the regular session are dropped. Pure, for
+    the tests: `sessions` is sessions_between's {day: (open, close)} in ET."""
+    out: list[SessionBar] = []
+    span = timedelta(minutes=30 * per_candle)
+    key = None
+    group: list = []
+
+    def flush() -> None:
+        if not group:
+            return
+        volume = sum(b.volume for b in group)
+        vwaps = [b.vwap for b in group]
+        vwap = (
+            sum(v * b.volume for v, b in zip(vwaps, group)) / volume
+            if volume and all(v is not None for v in vwaps)
+            else None
+        )
+        counts = [b.trade_count for b in group]
+        out.append(
+            SessionBar(
+                symbol=group[0].symbol,
+                timestamp=key.astimezone(timezone.utc),
+                open=group[0].open,
+                high=max(b.high for b in group),
+                low=min(b.low for b in group),
+                close=group[-1].close,
+                volume=volume,
+                trade_count=sum(counts) if all(c is not None for c in counts) else None,
+                vwap=vwap,
+            )
+        )
+
+    for bar in bars:
+        ts = bar.timestamp.astimezone(ET)
+        hours = sessions.get(ts.date())
+        if hours is None or not (hours[0] <= ts < hours[1]):
+            continue
+        start = hours[0] + ((ts - hours[0]) // span) * span
+        if start != key:
+            flush()
+            key, group = start, []
+        group.append(bar)
+    flush()
+    return out
+
+
+async def get_rth_session_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
+    """1Hour/4Hour candles of the regular session, opening at the bell (see
+    RTH_SESSION_TIMEFRAMES), over the same lookback and cache as
+    get_historical_bars."""
+    cache_key = f"{timeframe_key}:rth"
+    cached = _historical_cache_get(symbol, cache_key)
+    if cached is not None:
+        return cached
+
+    _, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
+    start = datetime.now(timezone.utc) - lookback
+    request = StockBarsRequest(
+        symbol_or_symbols=symbol,
+        timeframe=_HALF_HOUR,
+        start=start,
+        feed=clients.feed,
+        adjustment=Adjustment.SPLIT,
+    )
+    bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
+    raw = bar_set.data.get(symbol, [])
+    sessions = await asyncio.to_thread(
+        sessions_between, start.astimezone(ET).date(), datetime.now(ET).date()
+    )
+    bars = bucket_regular_session(raw, RTH_SESSION_TIMEFRAMES[timeframe_key], sessions)
+    _historical_cache_put(symbol, cache_key, bars)
+    return bars
