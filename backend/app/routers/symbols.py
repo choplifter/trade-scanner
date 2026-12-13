@@ -17,6 +17,7 @@ from app.market_data.bars import (
     get_intraday_minute_bars,
     intraday_chart_lookback_start_utc,
 )
+from app.market_data.momentum import is_regular_session_bar
 from app.market_data.vwap import SessionVwapState
 from app.strat.frames import KEEP as STRAT_KEEP, bar_dict as strat_bar_dict, bucket_minutes
 from app.options.index_spot import INDEX_NAMES, index_spot, is_index
@@ -258,7 +259,13 @@ async def get_symbol_strat(symbol: str, request: Request) -> dict:
             logger.warning("strat frame %s for %s failed: %s", key, symbol, result)
             frames.append({"key": key, "bars": [], "error": str(result)})
             continue
-        bars = bucket_minutes(result, 15) if tf is None else [strat_bar_dict(b) for b in result]
+        if tf is None:
+            # Regular session only, as the chart's intraday Strat and
+            # TradingView's RTH chart (LuxAlgo) number it: the 09:30
+            # candle against the previous day's 15:45, not the premarket.
+            bars = bucket_minutes([b for b in result if is_regular_session_bar(b)], 15)
+        else:
+            bars = [strat_bar_dict(b) for b in result]
         frames.append({"key": key, "bars": bars[-STRAT_KEEP:]})
     return {"symbol": symbol, "frames": frames}
 

@@ -1224,6 +1224,7 @@ export function ChartWidget({
             onDrawToolDone={onDrawToolDone}
             crosshairSyncSymbol={crosshairSync ? symbol : null}
             strat={strat}
+            stratRthOnly={option.kind === "intraday"}
           />
         )}
         {openStories.length > 0 && (

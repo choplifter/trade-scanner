@@ -84,6 +84,36 @@ export function stratPatterns(types: (StratType | null)[]): StratPattern[] {
   return out;
 }
 
+/**
+ * Types and setups over the candles `include` keeps, indexed into the full
+ * list: a candle left out has no number and is skipped as though it were
+ * not there, so the first kept candle after a gap is numbered against the
+ * last kept one before it. The chart passes the regular session here, so
+ * an intraday Strat reads like TradingView's RTH chart (what LuxAlgo runs
+ * on): the 09:30 candle against the previous day's 15:45, not the
+ * premarket.
+ */
+export function stratOver(
+  bars: StratBar[],
+  include?: (index: number) => boolean,
+): { types: (StratType | null)[]; patterns: StratPattern[] } {
+  if (!include) {
+    const types = stratTypes(bars);
+    return { types, patterns: stratPatterns(types) };
+  }
+  const kept: number[] = [];
+  bars.forEach((_, i) => {
+    if (include(i)) kept.push(i);
+  });
+  const keptTypes = stratTypes(kept.map((i) => bars[i]));
+  const types: (StratType | null)[] = bars.map(() => null);
+  keptTypes.forEach((t, k) => {
+    types[kept[k]] = t;
+  });
+  const patterns = stratPatterns(keptTypes).map((p) => ({ ...p, index: kept[p.index] }));
+  return { types, patterns };
+}
+
 /** Candle colours by type -- our own scheme, not LuxAlgo's (which colours
  * only the 2s and draws a 1 or a 3 green or red by its close): a colour
  * each for 1 and 3, and a 2 by its range, not its close -- a 2U that

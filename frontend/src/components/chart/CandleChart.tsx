@@ -28,11 +28,11 @@ import { useSettings } from "../../hooks/useSettings";
 import type { ChartPalette } from "../../api/chartTheme";
 import type { Bar, IndicatorResult, IndicatorStyle } from "../../types/alpaca";
 import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime";
-import { SESSION_FILLS, sessionBandData, sessionBandOptions } from "./sessionBands";
+import { SESSION_FILLS, sessionBandData, sessionBandOptions, sessionKind } from "./sessionBands";
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
-import { stratColor, stratPatterns, stratTypes } from "../../utils/strat";
+import { stratColor, stratOver } from "../../utils/strat";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
@@ -149,6 +149,11 @@ interface CandleChartProps {
   /** The Strat (utils/strat.ts): candles coloured by type (1, 2U, 2D, 3),
    * the number under each, and the setups named over their trigger candle. */
   strat?: boolean;
+  /** Number the Strat over the regular session only (intraday charts):
+   * premarket and after-hours candles stay uncoloured and unnumbered, and
+   * the 09:30 candle is typed against the previous day's last one, as on
+   * TradingView's RTH chart. */
+  stratRthOnly?: boolean;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -284,9 +289,20 @@ function barToCandle(bar: Bar): CandlestickData {
 /** The candles, coloured by Strat type when it is on: body, border and
  * wick all in the type's colour (a hollow rising candle keeps its empty
  * body). */
-function candlesFor(bars: Bar[], strat: boolean, palette: ChartPalette, hollow: boolean): CandlestickData[] {
+/** The Strat over the chart's bars, regular session only when asked. */
+function stratFor(bars: Bar[], rthOnly: boolean) {
+  return stratOver(bars, rthOnly ? (i) => sessionKind(toUnixSeconds(bars[i].t)) === "regular" : undefined);
+}
+
+function candlesFor(
+  bars: Bar[],
+  strat: boolean,
+  rthOnly: boolean,
+  palette: ChartPalette,
+  hollow: boolean,
+): CandlestickData[] {
   if (!strat) return bars.map(barToCandle);
-  const types = stratTypes(bars);
+  const { types } = stratFor(bars, rthOnly);
   return bars.map((bar, i) => {
     const candle = barToCandle(bar);
     const color = stratColor(types[i], palette.up, palette.down);
@@ -301,15 +317,21 @@ function candlesFor(bars: Bar[], strat: boolean, palette: ChartPalette, hollow: 
 }
 
 /** The Strat labels for the same candles, after the series has them. */
-function feedStratLabels(primitive: StratPrimitive | null, bars: Bar[], strat: boolean, palette: ChartPalette) {
+function feedStratLabels(
+  primitive: StratPrimitive | null,
+  bars: Bar[],
+  strat: boolean,
+  rthOnly: boolean,
+  palette: ChartPalette,
+) {
   if (!primitive) return;
   const colors = { up: palette.up, down: palette.down };
   if (!strat) {
     primitive.setData([], [], [], colors);
     return;
   }
-  const types = stratTypes(bars);
-  primitive.setData(bars, types, stratPatterns(types), colors);
+  const { types, patterns } = stratFor(bars, rthOnly);
+  primitive.setData(bars, types, patterns, colors);
 }
 
 function barToClose(bar: Bar): LineData {
@@ -585,6 +607,7 @@ export function CandleChart({
   onDrawToolDone,
   crosshairSyncSymbol = null,
   strat = false,
+  stratRthOnly = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Hand-drawn lines: the primitive that paints them on the price series,
@@ -1352,10 +1375,10 @@ export function CandleChart({
       (priceSeries as ISeriesApi<"Line">).setData(bars.map(barToClose));
     } else {
       (priceSeries as ISeriesApi<"Candlestick">).setData(
-        candlesFor(bars, strat, paletteRef.current, hollowRef.current),
+        candlesFor(bars, strat, stratRthOnly, paletteRef.current, hollowRef.current),
       );
     }
-    feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", paletteRef.current);
+    feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", stratRthOnly, paletteRef.current);
     volumeSeries.setData(bars.map((bar) => barToVolume(bar, paletteRef.current)));
 
     vwapSeries.setData(
@@ -1485,7 +1508,7 @@ export function CandleChart({
     // toggling would blank the price until the next tick.
     barsRef.current = bars;
     barsRef.current = bars;
-  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions, strat]);
+  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions, strat, stratRthOnly]);
 
   // Scroll a clicked backtest pick into view and pin it with an arrow. Runs
   // after the data effect above, so the bars it needs are already on the

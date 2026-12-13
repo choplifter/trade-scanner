@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { stratPatterns, stratTypes, type StratType } from "./strat";
+import { stratOver, stratPatterns, stratTypes, type StratType } from "./strat";
 
 const bar = (l: number, h: number) => ({ l, h });
 
@@ -49,5 +49,19 @@ describe("stratPatterns", () => {
 
   it("is quiet on a run in one direction", () => {
     expect(names([null, "2U", "2U", "2U"])).toEqual([]);
+  });
+});
+
+describe("stratOver", () => {
+  it("skips the candles left out and numbers across the gap", () => {
+    // Prior close 2D, a premarket 2U the regular session leaves out, then
+    // an outside candle and a 2D -- SPY 15m on 2026-12-11.
+    const bars = [bar(10, 20), bar(8, 18), bar(9, 19), bar(7, 20), bar(6, 17)];
+    const names = (r: ReturnType<typeof stratOver>) => r.patterns.map((p) => `${p.index}:${p.name}`);
+    const rth = stratOver(bars, (i) => i !== 2);
+    expect(rth.types).toEqual([null, "2D", null, "3", "2D"]);
+    expect(names(rth)).toEqual(["4:2D-3-2D"]);
+    // With the premarket candle the same 2D reads as a reversal.
+    expect(names(stratOver(bars))).toEqual(["2:2D-2U", "4:2U-3-2D"]);
   });
 });
