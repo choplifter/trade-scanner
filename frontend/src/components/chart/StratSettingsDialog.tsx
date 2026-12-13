@@ -15,13 +15,18 @@ interface Props {
   onClose: () => void;
 }
 
-type Toggle = "numbers" | "combos" | "colorCandles" | "outlineThrees";
+type Toggle = "numbers" | "combos" | "setups" | "colorCandles" | "outlineThrees";
 
 const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
   { key: "colorCandles", label: "Colour candles", hint: "A 2 coloured whole, up or down; a 1 only its wick, by its close." },
   { key: "outlineThrees", label: "Outline 3s", hint: "A 3's range, high to low, framed in the colour of its close." },
   { key: "numbers", label: "Numbers", hint: "1 / 2 / 3 under a candle that closed up, over one that closed down." },
   { key: "combos", label: "Pivot combos", hint: "At each pivot low / high the numbers of it and its neighbours, e.g. |-2|3|2|." },
+  {
+    key: "setups",
+    label: "Setups",
+    hint: "The setup a candle completes, e.g. 3-1-2D, on that candle: under it if bullish, over it if bearish. Not part of LuxAlgo's script.",
+  },
 ];
 
 /**

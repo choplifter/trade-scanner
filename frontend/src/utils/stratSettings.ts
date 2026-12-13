@@ -16,6 +16,9 @@ export interface StratSettings {
   numbers: boolean;
   /** The "|-2|3|2|" combos at the pivots. */
   combos: boolean;
+  /** The setup a candle completes ("3-1-2D", "2D-2U"), on that candle. Not
+   * in LuxAlgo's script: from utils/strat.ts, as the MTF table names them. */
+  setups: boolean;
   /** A 2 coloured whole, a 1's wick. */
   colorCandles: boolean;
   /** A 3's range outlined. */
@@ -30,6 +33,7 @@ export const DEFAULT_STRAT_SETTINGS: StratSettings = {
   pivotLength: LUX_PIVOT_LENGTH,
   numbers: true,
   combos: true,
+  setups: true,
   colorCandles: true,
   outlineThrees: true,
   upColor: LUX_TEAL,
@@ -64,6 +68,7 @@ export function parseStratSettings(raw: string | null): StratSettings {
         : d.pivotLength,
     numbers: bool("numbers", d.numbers),
     combos: bool("combos", d.combos),
+    setups: bool("setups", d.setups),
     colorCandles: bool("colorCandles", d.colorCandles),
     outlineThrees: bool("outlineThrees", d.outlineThrees),
     upColor: color("upColor", d.upColor),

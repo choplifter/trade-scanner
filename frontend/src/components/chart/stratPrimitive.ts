@@ -11,6 +11,7 @@ import type {
 } from "lightweight-charts";
 
 import { luxSide, type LuxCombo, type LuxNum, type OhlcBar } from "../../utils/luxStrat";
+import type { StratPattern } from "../../utils/strat";
 import { DEFAULT_STRAT_SETTINGS, type StratSettings } from "../../utils/stratSettings";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -20,7 +21,7 @@ const MIN_SPACING_FOR_NUMBERS = 3;
 /** Gap between the candle and the first thing drawn under / over it. */
 const GAP = 3;
 
-interface Text {
+export interface Text {
   x: number;
   y: number;
   text: string;
@@ -28,6 +29,29 @@ interface Text {
   above: boolean;
   size: number;
   bold: boolean;
+}
+
+/** Roughly how wide a label is drawn, without a canvas to measure it on. */
+const labelWidth = (t: Text) => t.text.length * t.size * 0.6;
+
+/**
+ * Setup labels that would run into one another, thinned to those that do
+ * not: from the newest candle back, a label is kept only if it clears the
+ * last one kept on its side (bullish under, bearish over) and at about the
+ * same height. The newest setups are the ones a trader acts on, so they win.
+ */
+export function cullOverlapping(labels: Text[]): Text[] {
+  const kept: Text[] = [];
+  for (const t of [...labels].sort((a, b) => b.x - a.x)) {
+    const clash = kept.some(
+      (k) =>
+        k.above === t.above &&
+        Math.abs(k.y - t.y) < Math.max(k.size, t.size) + GAP &&
+        Math.abs(k.x - t.x) < (labelWidth(k) + labelWidth(t)) / 2 + GAP,
+    );
+    if (!clash) kept.push(t);
+  }
+  return kept;
 }
 
 interface Outline {
@@ -53,6 +77,7 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
   private bars: OhlcBar[] = [];
   private nums: LuxNum[] = [];
   private combos: LuxCombo[] = [];
+  private setups: StratPattern[] = [];
   private settings: StratSettings = DEFAULT_STRAT_SETTINGS;
 
   private texts: Text[] = [];
@@ -74,10 +99,17 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setData(bars: OhlcBar[], nums: LuxNum[], combos: LuxCombo[], settings: StratSettings = DEFAULT_STRAT_SETTINGS) {
+  setData(
+    bars: OhlcBar[],
+    nums: LuxNum[],
+    combos: LuxCombo[],
+    setups: StratPattern[] = [],
+    settings: StratSettings = DEFAULT_STRAT_SETTINGS,
+  ) {
     this.bars = bars;
     this.nums = nums;
     this.combos = combos;
+    this.setups = setups;
     this.settings = settings;
     this.requestUpdate?.();
   }
@@ -98,7 +130,11 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
       // plotchar's automatic size: as wide as a candle, within reason.
       const numberSize = Math.round(Math.min(22, Math.max(8, spacing * 0.9)));
       const comboSize = 10;
-      const { upColor, downColor, numbers, combos, outlineThrees } = this.settings;
+      const setupSize = 11;
+      const { upColor, downColor, numbers, combos, setups, outlineThrees } = this.settings;
+      const setupTexts: Text[] = [];
+      const setupAt = new Map<number, StratPattern>();
+      if (setups) for (const s of this.setups) setupAt.set(s.index, s);
 
       // How far the pivot combo pushes the number away from the candle.
       const comboAt = new Map<string, LuxCombo>();
@@ -127,17 +163,30 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
           texts.push({ x, y: yHigh - GAP, text: above.text, color: downColor, above: true, size: comboSize, bold: false });
         }
 
+        // Stacked outward from the candle: combo, number, setup.
+        let downBelow = yLow + GAP + (below ? comboSize + GAP : 0);
+        let upAbove = yHigh - GAP - (above ? comboSize + GAP : 0);
         if (numbers && side && spacing >= MIN_SPACING_FOR_NUMBERS) {
           const text = num === -2 ? "2" : String(num);
           if (side === "up") {
-            const y = yLow + GAP + (below ? comboSize + GAP : 0);
-            texts.push({ x, y, text, color, above: false, size: numberSize, bold: false });
+            texts.push({ x, y: downBelow, text, color, above: false, size: numberSize, bold: false });
+            downBelow += numberSize + GAP;
           } else {
-            const y = yHigh - GAP - (above ? comboSize + GAP : 0);
-            texts.push({ x, y, text, color, above: true, size: numberSize, bold: false });
+            texts.push({ x, y: upAbove, text, color, above: true, size: numberSize, bold: false });
+            upAbove -= numberSize + GAP;
+          }
+        }
+
+        const setup = setupAt.get(i);
+        if (setup) {
+          if (setup.bullish) {
+            setupTexts.push({ x, y: downBelow, text: setup.name, color: upColor, above: false, size: setupSize, bold: true });
+          } else {
+            setupTexts.push({ x, y: upAbove, text: setup.name, color: downColor, above: true, size: setupSize, bold: true });
           }
         }
       }
+      texts.push(...cullOverlapping(setupTexts));
     }
     this.texts = texts;
     this.outlines = outlines;

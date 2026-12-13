@@ -24,6 +24,8 @@
  * the 14 bars after it exist).
  */
 
+import { stratPatterns, stratTypes, type StratPattern } from "./strat";
+
 export type LuxNum = 0 | 1 | 2 | -2 | 3;
 
 export interface OhlcBar {
@@ -96,7 +98,8 @@ export function luxPivotCombos(bars: OhlcBar[], nums: LuxNum[], length = LUX_PIV
 }
 
 /**
- * Numbers and combos over the candles `include` keeps (the regular
+ * Numbers, combos and setups (utils/strat.ts's, by Rob Smith's numbering)
+ * over the candles `include` keeps (the regular
  * session on an intraday chart, as on TradingView's RTH chart), indexed
  * into the full list. A candle left out has number 0 and is skipped.
  */
@@ -104,10 +107,10 @@ export function luxStratOver(
   bars: OhlcBar[],
   include?: (index: number) => boolean,
   length = LUX_PIVOT_LENGTH,
-): { nums: LuxNum[]; combos: LuxCombo[] } {
+): { nums: LuxNum[]; combos: LuxCombo[]; setups: StratPattern[] } {
   if (!include) {
     const nums = luxNumbers(bars);
-    return { nums, combos: luxPivotCombos(bars, nums, length) };
+    return { nums, combos: luxPivotCombos(bars, nums, length), setups: stratPatterns(stratTypes(bars)) };
   }
   const kept: number[] = [];
   bars.forEach((_, i) => {
@@ -120,5 +123,6 @@ export function luxStratOver(
     nums[kept[k]] = n;
   });
   const combos = luxPivotCombos(keptBars, keptNums, length).map((c) => ({ ...c, index: kept[c.index] }));
-  return { nums, combos };
+  const setups = stratPatterns(stratTypes(keptBars)).map((p) => ({ ...p, index: kept[p.index] }));
+  return { nums, combos, setups };
 }

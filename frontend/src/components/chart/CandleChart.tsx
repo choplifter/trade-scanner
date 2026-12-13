@@ -358,11 +358,11 @@ function feedStratLabels(
 ) {
   if (!primitive) return;
   if (!strat) {
-    primitive.setData([], [], []);
+    primitive.setData([], [], [], []);
     return;
   }
-  const { nums, combos } = stratFor(bars, rthOnly, settings.pivotLength);
-  primitive.setData(bars, nums, combos, settings);
+  const { nums, combos, setups } = stratFor(bars, rthOnly, settings.pivotLength);
+  primitive.setData(bars, nums, combos, setups, settings);
 }
 
 function barToClose(bar: Bar): LineData {

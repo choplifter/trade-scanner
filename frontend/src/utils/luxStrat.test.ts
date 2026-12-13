@@ -64,4 +64,16 @@ describe("luxStratOver", () => {
     expect(luxStratOver(bars, undefined, 4).combos).toEqual([]);
     expect(luxStratOver(bars).combos).toEqual([]);
   });
+
+  it("names the setup a candle completes, on that candle", () => {
+    const bars = [bar(10, 20), bar(8, 22), bar(9, 21), bar(7, 20)];
+    expect(luxStratOver(bars).setups).toEqual([{ index: 3, name: "3-1-2D", bullish: false, reversal: false }]);
+  });
+
+  it("finds setups over the kept candles only and maps them back", () => {
+    // An extended-hours spike between the inside and the trigger.
+    const bars = [bar(10, 20), bar(8, 22), bar(9, 21), bar(1, 100), bar(7, 20)];
+    const { setups } = luxStratOver(bars, (i) => i !== 3);
+    expect(setups.map((p) => [p.index, p.name])).toEqual([[4, "3-1-2D"]]);
+  });
 });
