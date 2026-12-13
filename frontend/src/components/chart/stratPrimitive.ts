@@ -134,6 +134,7 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
       const { upColor, downColor, numbers, combos, setups, outlineThrees } = this.settings;
       const setupTexts: Text[] = [];
       const setupAt = new Map<number, StratPattern>();
+      // Already filtered to what the settings show (stratSettings.shownSetups).
       if (setups) for (const s of this.setups) setupAt.set(s.index, s);
 
       // How far the pivot combo pushes the number away from the candle.

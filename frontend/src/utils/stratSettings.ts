@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { getStored, setStored, subscribeRemote } from "../api/prefs";
+import type { StratPattern } from "./strat";
 import { LUX_PIVOT_LENGTH, LUX_RED, LUX_TEAL } from "./luxStrat";
 
 /**
@@ -19,6 +20,8 @@ export interface StratSettings {
   /** The setup a candle completes ("3-1-2D", "2D-2U"), on that candle. Not
    * in LuxAlgo's script: from utils/strat.ts, as the MTF table names them. */
   setups: boolean;
+  /** Among them the two-candle 2-2 reversals, the most frequent by far. */
+  twoTwos: boolean;
   /** A 2 coloured whole, a 1's wick. */
   colorCandles: boolean;
   /** A 3's range outlined. */
@@ -34,6 +37,7 @@ export const DEFAULT_STRAT_SETTINGS: StratSettings = {
   numbers: true,
   combos: true,
   setups: true,
+  twoTwos: true,
   colorCandles: true,
   outlineThrees: true,
   upColor: LUX_TEAL,
@@ -69,11 +73,19 @@ export function parseStratSettings(raw: string | null): StratSettings {
     numbers: bool("numbers", d.numbers),
     combos: bool("combos", d.combos),
     setups: bool("setups", d.setups),
+    twoTwos: bool("twoTwos", d.twoTwos),
     colorCandles: bool("colorCandles", d.colorCandles),
     outlineThrees: bool("outlineThrees", d.outlineThrees),
     upColor: color("upColor", d.upColor),
     downColor: color("downColor", d.downColor),
   };
+}
+
+/** The setups the chart labels under these settings. */
+export function shownSetups(setups: StratPattern[], settings: StratSettings): StratPattern[] {
+  if (!settings.setups) return [];
+  if (settings.twoTwos) return setups;
+  return setups.filter((s) => s.name.split("-").length > 2);
 }
 
 let current = parseStratSettings(getStored(STRAT_SETTINGS_KEY));

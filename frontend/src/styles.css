@@ -7083,6 +7083,14 @@ td.chain-side.chain-stale {
   color: var(--text-secondary);
 }
 
+.strat-settings-sub {
+  padding-left: 14px;
+}
+
+.strat-settings-sub:has(input:disabled) {
+  opacity: 0.5;
+}
+
 .strat-settings-row input[type="number"] {
   width: 64px;
 }

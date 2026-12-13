@@ -35,7 +35,7 @@ import { StratPrimitive } from "./stratPrimitive";
 import { VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { DEFAULT_VOLUME_PROFILE, type VolumeProfileSettings } from "../../utils/volumeProfileSettings";
 import { luxSide, luxStratOver } from "../../utils/luxStrat";
-import { DEFAULT_STRAT_SETTINGS, type StratSettings } from "../../utils/stratSettings";
+import { DEFAULT_STRAT_SETTINGS, shownSetups, type StratSettings } from "../../utils/stratSettings";
 import { formatRvol, rvolAlpha, rvolByBar } from "../../utils/rvol";
 import { rgba } from "../../api/chartTheme";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
@@ -362,7 +362,7 @@ function feedStratLabels(
     return;
   }
   const { nums, combos, setups } = stratFor(bars, rthOnly, settings.pivotLength);
-  primitive.setData(bars, nums, combos, setups, settings);
+  primitive.setData(bars, nums, combos, shownSetups(setups, settings), settings);
 }
 
 function barToClose(bar: Bar): LineData {

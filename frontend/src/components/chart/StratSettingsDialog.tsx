@@ -15,9 +15,9 @@ interface Props {
   onClose: () => void;
 }
 
-type Toggle = "numbers" | "combos" | "setups" | "colorCandles" | "outlineThrees";
+type Toggle = "numbers" | "combos" | "setups" | "twoTwos" | "colorCandles" | "outlineThrees";
 
-const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
+const TOGGLES: { key: Toggle; label: string; hint: string; under?: Toggle }[] = [
   { key: "colorCandles", label: "Colour candles", hint: "A 2 coloured whole, up or down; a 1 only its wick, by its close." },
   { key: "outlineThrees", label: "Outline 3s", hint: "A 3's range, high to low, framed in the colour of its close." },
   { key: "numbers", label: "Numbers", hint: "1 / 2 / 3 under a candle that closed up, over one that closed down." },
@@ -26,6 +26,12 @@ const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
     key: "setups",
     label: "Setups",
     hint: "The setup a candle completes, e.g. 3-1-2D, on that candle: under it if bullish, over it if bearish. Not part of LuxAlgo's script.",
+  },
+  {
+    key: "twoTwos",
+    label: "… with 2-2 reversals",
+    hint: "Also the two-candle 2D-2U / 2U-2D, the most frequent setup and so the busiest labels.",
+    under: "setups",
   },
 ];
 
@@ -68,9 +74,14 @@ export function StratSettingsDialog({ open, onClose }: Props) {
           />
         </label>
         {TOGGLES.map((t) => (
-          <label key={t.key} className="strat-settings-row" title={t.hint}>
+          <label key={t.key} className={`strat-settings-row${t.under ? " strat-settings-sub" : ""}`} title={t.hint}>
             <span>{t.label}</span>
-            <input type="checkbox" checked={settings[t.key]} onChange={(e) => update({ [t.key]: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={settings[t.key]}
+              disabled={t.under ? !settings[t.under] : false}
+              onChange={(e) => update({ [t.key]: e.target.checked })}
+            />
           </label>
         ))}
         <label className="strat-settings-row">
