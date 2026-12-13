@@ -35,6 +35,12 @@ describe("stratPatterns", () => {
     expect(names([null, "3", "1", "2D"])).toEqual(["3:3-1-2Dc"]);
   });
 
+  it("finds 2-3-2 continuations and reversals", () => {
+    expect(names([null, "2D", "3", "2U"])).toEqual(["3:2-3-2Ur"]);
+    expect(names([null, "2U", "3", "2U"])).toEqual(["3:2-3-2Uc"]);
+    expect(names([null, "2U", "3", "2D"])).toEqual(["3:2-3-2Dr"]);
+  });
+
   it("prefers the three-candle reversal over the 2-2 it ends in", () => {
     expect(names([null, "1", "2D", "2U"])).toEqual(["3:1-2-2Ur"]);
     expect(names([null, "3", "2U", "2D"])).toEqual(["3:3-2-2Dr"]);

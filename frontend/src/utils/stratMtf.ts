@@ -23,7 +23,7 @@ export interface FrameBar {
  * One side of the setup the forming candle can still complete: breaking
  * the previous candle's high makes it a 2U, its low a 2D, and with the
  * candles before that the break may complete a named setup (2-1-2, 3-1-2,
- * 1-2-2, 3-2-2, 2-2 -- utils/strat.ts). Null name: a plain 2 with no
+ * 2-3-2, 1-2-2, 3-2-2, 2-2 -- utils/strat.ts). Null name: a plain 2 with no
  * setup behind it (a continuation of a 2, or a break out of a 3).
  */
 export interface FrameTrigger {

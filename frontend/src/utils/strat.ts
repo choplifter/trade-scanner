@@ -35,7 +35,7 @@ export function stratTypes(bars: StratBar[]): (StratType | null)[] {
 export interface StratPattern {
   /** Index of the candle that completes the setup (its trigger candle). */
   index: number;
-  /** "2-1-2", "3-1-2", "1-2-2", "3-2-2", "2-2". */
+  /** "2-1-2", "3-1-2", "2-3-2", "1-2-2", "3-2-2", "2-2". */
   name: string;
   bullish: boolean;
   /** Reversal (the trigger goes against the candle before the inside or
@@ -52,6 +52,8 @@ const isTwo = (t: StratType | null): t is "2U" | "2D" => t === "2U" || t === "2D
  *
  *  2-1-2  directional, inside, directional (continuation or reversal)
  *  3-1-2  outside, inside, directional
+ *  2-3-2  directional, outside, directional (continuation or reversal
+ *         against the first 2)
  *  1-2-2  RevStrat: inside, directional, directional the other way
  *  3-2-2  outside, directional, directional the other way
  *  2-2    directional, directional the other way (reversal)
@@ -68,6 +70,8 @@ export function stratPatterns(types: (StratType | null)[]): StratPattern[] {
       out.push({ index: i, name: "2-1-2", bullish, reversal: a !== t });
     } else if (b === "1" && a === "3") {
       out.push({ index: i, name: "3-1-2", bullish, reversal: false });
+    } else if (b === "3" && isTwo(a)) {
+      out.push({ index: i, name: "2-3-2", bullish, reversal: a !== t });
     } else if (isTwo(b) && b !== t && a === "1") {
       out.push({ index: i, name: "1-2-2", bullish, reversal: true });
     } else if (isTwo(b) && b !== t && a === "3") {
