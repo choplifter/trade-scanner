@@ -28,12 +28,14 @@ import { useSettings } from "../../hooks/useSettings";
 import type { ChartPalette } from "../../api/chartTheme";
 import type { Bar, IndicatorResult, IndicatorStyle } from "../../types/alpaca";
 import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime";
-import { SESSION_FILLS, sessionBandData, sessionBandOptions, sessionKind } from "./sessionBands";
+import { SESSION_FILLS, etMinutes, sessionBandData, sessionBandOptions, sessionKind } from "./sessionBands";
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
 import { luxSide, luxStratOver } from "../../utils/luxStrat";
 import { DEFAULT_STRAT_SETTINGS, type StratSettings } from "../../utils/stratSettings";
+import { formatRvol, rvolAlpha, rvolByBar } from "../../utils/rvol";
+import { rgba } from "../../api/chartTheme";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
 /** Candles carry open/high/low; a line carries only the close. Both read the
@@ -157,6 +159,11 @@ interface CandleChartProps {
   stratRthOnly?: boolean;
   /** How the Strat is drawn (utils/stratSettings.ts). */
   stratSettings?: StratSettings;
+  /** Volume columns shaded by relative volume, and the RVOL readout. */
+  rvol?: boolean;
+  /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
+   * against the candles just before (daily and up). */
+  rvolByTime?: boolean;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -350,13 +357,27 @@ function barToClose(bar: Bar): LineData {
   return { time: toUnixSeconds(bar.t), value: bar.c };
 }
 
-function barToVolume(bar: Bar, palette: ChartPalette): HistogramData {
+function barToVolume(bar: Bar, palette: ChartPalette, ratio?: number | null): HistogramData {
   const up = bar.c >= bar.o;
   return {
     time: toUnixSeconds(bar.t),
     value: bar.v,
-    color: up ? palette.volumeUp : palette.volumeDown,
+    color:
+      ratio === undefined
+        ? up ? palette.volumeUp : palette.volumeDown
+        : rgba(up ? palette.up : palette.down, rvolAlpha(ratio)),
   };
+}
+
+/** The volume columns, shaded by RVOL (utils/rvol.ts) when it is on. */
+function volumesFor(bars: Bar[], palette: ChartPalette, ratios: (number | null)[] | null): HistogramData[] {
+  return bars.map((bar, i) => barToVolume(bar, palette, ratios ? ratios[i] : undefined));
+}
+
+/** Each candle's RVOL: against the same time of day where the chart has
+ * one, against the candles just before where it does not (daily and up). */
+function rvolFor(bars: Bar[], byTime: boolean): (number | null)[] {
+  return rvolByBar(bars, byTime ? (i) => String(etMinutes(toUnixSeconds(bars[i].t))) : () => "");
 }
 
 /** The candlestick series' colour options for a palette and style. Hollow
@@ -621,6 +642,8 @@ export function CandleChart({
   strat = false,
   stratRthOnly = false,
   stratSettings = DEFAULT_STRAT_SETTINGS,
+  rvol = false,
+  rvolByTime = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Hand-drawn lines: the primitive that paints them on the price series,
@@ -691,6 +714,24 @@ export function CandleChart({
     last: number | null;
   } | null>(null);
   const oscillatorReadoutRef = useRef<HTMLDivElement | null>(null);
+  // RVOL per bar of the current render (null: RVOL off), and its readout
+  // at the top of the volume columns -- written straight to the DOM like
+  // the oscillator's.
+  const rvolRef = useRef<(number | null)[] | null>(null);
+  const rvolReadoutRef = useRef<HTMLDivElement | null>(null);
+  function showRvolReadout(index: number | null) {
+    const el = rvolReadoutRef.current;
+    if (!el) return;
+    const ratios = rvolRef.current;
+    if (!ratios || ratios.length === 0) {
+      el.hidden = true;
+      return;
+    }
+    const i = index != null && index >= 0 && index < ratios.length ? index : ratios.length - 1;
+    el.hidden = false;
+    el.style.top = `calc((100% - 28px) * ${oscillatorRef.current ? VOLUME_MARGINS_ABOVE_OSCILLATOR.top : VOLUME_MARGINS.top} + 2px)`;
+    el.textContent = formatRvol(ratios[i]);
+  }
   // Written straight to the DOM rather than through state: it follows the
   // crosshair, and a re-render per mouse move would rebuild the chart's
   // effects for a line of text. `hovered` is the crosshair's value; null
@@ -1392,7 +1433,9 @@ export function CandleChart({
       );
     }
     feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", stratRthOnly, stratSettings);
-    volumeSeries.setData(bars.map((bar) => barToVolume(bar, paletteRef.current)));
+    rvolRef.current = rvol ? rvolFor(bars, rvolByTime) : null;
+    volumeSeries.setData(volumesFor(bars, paletteRef.current, rvolRef.current));
+    showRvolReadout(null);
 
     vwapSeries.setData(
       toLinePoints(
@@ -1521,7 +1564,7 @@ export function CandleChart({
     // toggling would blank the price until the next tick.
     barsRef.current = bars;
     barsRef.current = bars;
-  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions, strat, stratRthOnly, stratSettings]);
+  }, [bars, vwap, focusTime, positionLevels, chartType, shadeSessions, strat, stratRthOnly, stratSettings, rvol, rvolByTime]);
 
   // Scroll a clicked backtest pick into view and pin it with an arrow. Runs
   // after the data effect above, so the bars it needs are already on the
@@ -2117,7 +2160,7 @@ export function CandleChart({
       if (chartType === "line") (priceSeries as ISeriesApi<"Line">).applyOptions({ color: lineColor });
       else (priceSeries as ISeriesApi<"Candlestick">).applyOptions(candleOptions(palette, hollowCandles));
     }
-    volumeSeriesRef.current?.setData(barsRef.current.map((bar) => barToVolume(bar, palette)));
+    volumeSeriesRef.current?.setData(volumesFor(barsRef.current, palette, rvolRef.current));
     // The position/order/indicative lines carry the palette's colours;
     // rebuild them by nudging their effects' inputs is overkill -- they
     // read positionTargetColor()/positionStopColor() on their next run,
@@ -2155,7 +2198,7 @@ export function CandleChart({
       if (chartType === "line") (priceSeries as ISeriesApi<"Line">).applyOptions({ color: lineColor });
       else (priceSeries as ISeriesApi<"Candlestick">).applyOptions(candleOptions(palette, hollowCandles));
     }
-    volumeSeriesRef.current?.setData(barsRef.current.map((bar) => barToVolume(bar, palette)));
+    volumeSeriesRef.current?.setData(volumesFor(barsRef.current, palette, rvolRef.current));
     // The position/order/indicative lines carry the palette's colours;
     // rebuild them by nudging their effects' inputs is overkill -- they
     // read positionTargetColor()/positionStopColor() on their next run,
@@ -2260,6 +2303,7 @@ export function CandleChart({
     const chart = chartRef.current;
     if (!chart) return;
     const handler = (param: MouseEventParams<Time>) => {
+      showRvolReadout(param.logical != null ? Math.round(param.logical) : null);
       const osc = oscillatorRef.current;
       if (!osc) return;
       const point = param.time != null ? param.seriesData.get(osc.series) : undefined;
@@ -2282,6 +2326,7 @@ export function CandleChart({
       />
       {/* Top of the oscillator strip -- see OSCILLATOR_MARGINS. */}
       <div ref={oscillatorReadoutRef} className="chart-oscillator-readout" hidden />
+      <div ref={rvolReadoutRef} className="chart-rvol-readout" hidden />
     </div>
   );
 }

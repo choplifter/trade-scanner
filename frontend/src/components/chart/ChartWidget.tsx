@@ -42,6 +42,8 @@ import { addDrawing, clearDrawings, removeDrawing, useDrawings, type DrawTool, t
 import { setCrosshairSync, useCrosshairSync } from "../../utils/crosshairSync";
 import { setStrat, useStrat } from "../../utils/stratSwitch";
 import { useStratSettings } from "../../utils/stratSettings";
+import { setRvol, useRvol } from "../../utils/rvolSwitch";
+import { RVOL_LOOKBACK } from "../../utils/rvol";
 import { StratSettingsDialog } from "./StratSettingsDialog";
 
 interface ChartWidgetProps {
@@ -265,6 +267,7 @@ export function ChartWidget({
   const crosshairSync = useCrosshairSync();
   const strat = useStrat(chartId);
   const stratSettings = useStratSettings();
+  const rvol = useRvol();
   const [stratSettingsOpen, setStratSettingsOpen] = useState(false);
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
@@ -1106,6 +1109,14 @@ export function ChartWidget({
                     ⚙
                   </button>
                 </div>
+                <label
+                  className="levels-menu-item"
+                  title={`RVOL per candle, as TradingView's Relative Volume at Time: each volume column against the average of the last ${RVOL_LOOKBACK} at the same time of day (daily and up: the last ${RVOL_LOOKBACK} candles). Faint below 0.5×, ordinary around 1×, darker from 1.5×, solid from 2.5×; the value of the candle under the crosshair shows over the volume. A candle still forming reads low until it closes.`}
+                >
+                  <input type="checkbox" checked={rvol} onChange={() => setRvol(!rvol)} />
+                  <span className="indicator-swatch" style={{ background: "var(--text-secondary)" }} />
+                  RVOL (volume)
+                </label>
                 {indicatorsWithGex.length > 0 && <div className="levels-menu-divider" />}
                 {indicatorsWithGex.map((indicator) => (
                   <label
@@ -1243,6 +1254,8 @@ export function ChartWidget({
             crosshairSyncSymbol={crosshairSync ? symbol : null}
             strat={strat}
             stratSettings={stratSettings}
+            rvol={rvol}
+            rvolByTime={option.kind === "intraday" || option.key === "1h" || option.key === "4h"}
             stratRthOnly={option.kind === "intraday"}
           />
         )}

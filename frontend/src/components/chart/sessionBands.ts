@@ -52,7 +52,8 @@ const ET_CLOCK = new Intl.DateTimeFormat("en-US", {
   hour12: false,
 });
 
-export function sessionKind(unixSeconds: number): SessionKind {
+/** Minutes after midnight ET for a unix-seconds timestamp. */
+export function etMinutes(unixSeconds: number): number {
   const parts = ET_CLOCK.formatToParts(new Date(unixSeconds * 1000));
   let minutes = 0;
   for (const part of parts) {
@@ -60,6 +61,11 @@ export function sessionKind(unixSeconds: number): SessionKind {
     if (part.type === "hour") minutes += (Number(part.value) % 24) * 60;
     if (part.type === "minute") minutes += Number(part.value);
   }
+  return minutes;
+}
+
+export function sessionKind(unixSeconds: number): SessionKind {
+  const minutes = etMinutes(unixSeconds);
   if (minutes < REGULAR_OPEN_MINUTES) return "pre";
   if (minutes < REGULAR_CLOSE_MINUTES) return "regular";
   return "post";

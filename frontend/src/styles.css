@@ -7130,3 +7130,16 @@ td.chain-side.chain-stale {
   color: var(--text-primary);
   background: var(--row-hover);
 }
+
+/* RVOL of the hovered (else the latest) candle, at the top of the volume
+   columns; its `top` is set inline, as the volume strip moves up when an
+   oscillator takes the bottom. */
+.chart-rvol-readout {
+  position: absolute;
+  left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
