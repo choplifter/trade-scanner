@@ -27,24 +27,24 @@ describe("stratPatterns", () => {
     stratPatterns(types).map((p) => `${p.index}:${p.name}${p.bullish ? "U" : "D"}${p.reversal ? "r" : "c"}`);
 
   it("finds 2-1-2 continuations and reversals", () => {
-    expect(names([null, "2U", "1", "2U"])).toEqual(["3:2-1-2Uc"]);
-    expect(names([null, "2U", "1", "2D"])).toEqual(["3:2-1-2Dr"]);
+    expect(names([null, "2U", "1", "2U"])).toEqual(["3:2U-1-2UUc"]);
+    expect(names([null, "2U", "1", "2D"])).toEqual(["3:2U-1-2DDr"]);
   });
 
   it("finds 3-1-2", () => {
-    expect(names([null, "3", "1", "2D"])).toEqual(["3:3-1-2Dc"]);
+    expect(names([null, "3", "1", "2D"])).toEqual(["3:3-1-2DDc"]);
   });
 
   it("finds 2-3-2 continuations and reversals", () => {
-    expect(names([null, "2D", "3", "2U"])).toEqual(["3:2-3-2Ur"]);
-    expect(names([null, "2U", "3", "2U"])).toEqual(["3:2-3-2Uc"]);
-    expect(names([null, "2U", "3", "2D"])).toEqual(["3:2-3-2Dr"]);
+    expect(names([null, "2D", "3", "2U"])).toEqual(["3:2D-3-2UUr"]);
+    expect(names([null, "2U", "3", "2U"])).toEqual(["3:2U-3-2UUc"]);
+    expect(names([null, "2U", "3", "2D"])).toEqual(["3:2U-3-2DDr"]);
   });
 
   it("prefers the three-candle reversal over the 2-2 it ends in", () => {
-    expect(names([null, "1", "2D", "2U"])).toEqual(["3:1-2-2Ur"]);
-    expect(names([null, "3", "2U", "2D"])).toEqual(["3:3-2-2Dr"]);
-    expect(names([null, "2U", "2D", "2U"])).toEqual(["2:2-2Dr", "3:2-2Ur"]);
+    expect(names([null, "1", "2D", "2U"])).toEqual(["3:1-2D-2UUr"]);
+    expect(names([null, "3", "2U", "2D"])).toEqual(["3:3-2U-2DDr"]);
+    expect(names([null, "2U", "2D", "2U"])).toEqual(["2:2U-2DDr", "3:2D-2UUr"]);
   });
 
   it("is quiet on a run in one direction", () => {

@@ -56,8 +56,8 @@ describe("triggers", () => {
       { key: "D", bars: [b(110, 112, 100, 101), b(101, 109, 96, 100), b(100, 108, 102, 105), b(105, 107, 104, 106)] },
     ]);
     const [up, down] = rows[0].triggers;
-    expect(up).toMatchObject({ dir: "up", level: 108, name: "2-1-2", reversal: true, triggered: false });
-    expect(down).toMatchObject({ dir: "down", level: 102, name: "2-1-2", reversal: false, triggered: false });
+    expect(up).toMatchObject({ dir: "up", level: 108, name: "2D-1-2U", reversal: true, triggered: false });
+    expect(down).toMatchObject({ dir: "down", level: 102, name: "2D-1-2D", reversal: false, triggered: false });
     expect(up.distRange).toBeCloseTo(2 / 6);
     expect(down.distRange).toBeCloseTo(4 / 6);
     expect(up.distPct).toBeCloseTo((2 / 106) * 100);
@@ -67,7 +67,7 @@ describe("triggers", () => {
     // A 2U, then the forming candle takes out its low: a 2-2 down, triggered.
     const { rows } = frameRows([{ key: "1h", bars: [b(5, 6, 4, 5), b(5, 7, 5, 6), b(6, 8, 5.5, 7), b(7, 7.5, 5, 5.2)] }]);
     const [up, down] = rows[0].triggers;
-    expect(down).toMatchObject({ name: "2-2", triggered: true, distPct: 0 });
+    expect(down).toMatchObject({ name: "2U-2D", triggered: true, distPct: 0 });
     // Breaking the 2U's high again is a plain continuation: no setup name.
     expect(up).toMatchObject({ name: null, triggered: false });
     expect(up.distRange < NEAR_TRIGGER).toBe(false);

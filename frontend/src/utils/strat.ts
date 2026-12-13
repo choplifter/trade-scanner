@@ -35,7 +35,9 @@ export function stratTypes(bars: StratBar[]): (StratType | null)[] {
 export interface StratPattern {
   /** Index of the candle that completes the setup (its trigger candle). */
   index: number;
-  /** "2-1-2", "3-1-2", "2-3-2", "1-2-2", "3-2-2", "2-2". */
+  /** The candles' numbers with the direction of each 2, as LuxAlgo
+   * writes them: "2D-1-2U", "3-1-2D", "2D-3-2U", "1-2D-2U", "3-2U-2D",
+   * "2D-2U". */
   name: string;
   bullish: boolean;
   /** Reversal (the trigger goes against the candle before the inside or
@@ -60,24 +62,23 @@ const isTwo = (t: StratType | null): t is "2U" | "2D" => t === "2U" || t === "2D
  */
 export function stratPatterns(types: (StratType | null)[]): StratPattern[] {
   const out: StratPattern[] = [];
+  const push = (i: number, seq: StratType[], reversal: boolean) =>
+    out.push({ index: i, name: seq.join("-"), bullish: types[i] === "2U", reversal });
   for (let i = 1; i < types.length; i++) {
     const t = types[i];
     if (!isTwo(t)) continue;
-    const bullish = t === "2U";
     const a = i >= 2 ? types[i - 2] : null;
     const b = types[i - 1];
     if (b === "1" && isTwo(a)) {
-      out.push({ index: i, name: "2-1-2", bullish, reversal: a !== t });
+      push(i, [a, b, t], a !== t);
     } else if (b === "1" && a === "3") {
-      out.push({ index: i, name: "3-1-2", bullish, reversal: false });
+      push(i, [a, b, t], false);
     } else if (b === "3" && isTwo(a)) {
-      out.push({ index: i, name: "2-3-2", bullish, reversal: a !== t });
-    } else if (isTwo(b) && b !== t && a === "1") {
-      out.push({ index: i, name: "1-2-2", bullish, reversal: true });
-    } else if (isTwo(b) && b !== t && a === "3") {
-      out.push({ index: i, name: "3-2-2", bullish, reversal: true });
+      push(i, [a, b, t], a !== t);
+    } else if (isTwo(b) && b !== t && (a === "1" || a === "3")) {
+      push(i, [a, b, t], true);
     } else if (isTwo(b) && b !== t) {
-      out.push({ index: i, name: "2-2", bullish, reversal: true });
+      push(i, [b, t], true);
     }
   }
   return out;
