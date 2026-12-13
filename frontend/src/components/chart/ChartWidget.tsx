@@ -41,6 +41,8 @@ import { getStored, setStored } from "../../api/prefs";
 import { addDrawing, clearDrawings, removeDrawing, useDrawings, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { setCrosshairSync, useCrosshairSync } from "../../utils/crosshairSync";
 import { setStrat, useStrat } from "../../utils/stratSwitch";
+import { useStratSettings } from "../../utils/stratSettings";
+import { StratSettingsDialog } from "./StratSettingsDialog";
 
 interface ChartWidgetProps {
   symbol: string | null;
@@ -262,6 +264,8 @@ export function ChartWidget({
   // charts of a symbol (utils/crosshairSync.ts).
   const crosshairSync = useCrosshairSync();
   const strat = useStrat(chartId);
+  const stratSettings = useStratSettings();
+  const [stratSettingsOpen, setStratSettingsOpen] = useState(false);
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
   // entry means nothing on a daily chart, and a daily pick is a sliver on a
@@ -957,18 +961,6 @@ export function ChartWidget({
           >
             ⌖ Sync
           </button>
-          <button
-            type="button"
-            className="timeframe-button"
-            aria-pressed={strat}
-            onClick={() => setStrat(chartId, !strat)}
-            title={
-              (strat ? "The Strat on (this chart). " : "The Strat off (this chart). ") +
-              "Drawn as The Strat [LuxAlgo] on TradingView: a 2 coloured teal up / red down, a 1 its wick, a 3 its range outlined (teal if it closed up, red if down), the number under the candle in teal or over it in red, and at each 14-bar pivot low / high the numbers around it (|-2|3|2|). Intraday: regular session only."
-            }
-          >
-            Strat
-          </button>
           <div className="chart-type-toggle">
             <button
               type="button"
@@ -1086,9 +1078,35 @@ export function ChartWidget({
                 ref={levelsMenuRef}
                 style={{ top: levelsMenuPos.top, left: levelsMenuPos.left }}
               >
-                {indicatorsWithGex.length === 0 && !position && !visibleIndicativeLevels && (
-                  <div className="levels-menu-empty">No levels available</div>
-                )}
+                <div className="levels-menu-row">
+                  <label
+                    className="levels-menu-item"
+                    title={
+                      "The Strat on this chart, drawn as The Strat [LuxAlgo] on TradingView: a 2 coloured up / down, a 1 its wick, a 3 its range outlined, the number under a candle that closed up or over one that closed down, and at each pivot low / high the numbers around it (|-2|3|2|). Intraday: regular session only." +
+                      (chartType === "line" ? " Not drawn on the line chart." : "")
+                    }
+                  >
+                    <input type="checkbox" checked={strat} onChange={() => setStrat(chartId, !strat)} />
+                    <span
+                      className="indicator-swatch"
+                      style={{ background: `linear-gradient(90deg, ${stratSettings.upColor} 50%, ${stratSettings.downColor} 50%)` }}
+                    />
+                    The Strat
+                  </label>
+                  <button
+                    type="button"
+                    className="levels-menu-gear"
+                    title="The Strat's settings: pivot length, what is drawn, colours"
+                    aria-label="The Strat settings"
+                    onClick={() => {
+                      setLevelsMenuOpen(false);
+                      setStratSettingsOpen(true);
+                    }}
+                  >
+                    ⚙
+                  </button>
+                </div>
+                {indicatorsWithGex.length > 0 && <div className="levels-menu-divider" />}
                 {indicatorsWithGex.map((indicator) => (
                   <label
                     key={indicator.name}
@@ -1224,6 +1242,7 @@ export function ChartWidget({
             onDrawToolDone={onDrawToolDone}
             crosshairSyncSymbol={crosshairSync ? symbol : null}
             strat={strat}
+            stratSettings={stratSettings}
             stratRthOnly={option.kind === "intraday"}
           />
         )}
@@ -1256,6 +1275,7 @@ export function ChartWidget({
           </div>
         )}
       </div>
+      <StratSettingsDialog open={stratSettingsOpen} onClose={() => setStratSettingsOpen(false)} />
     </div>
   );
 

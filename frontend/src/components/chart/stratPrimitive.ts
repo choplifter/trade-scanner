@@ -10,7 +10,8 @@ import type {
   Time,
 } from "lightweight-charts";
 
-import { LUX_RED, LUX_TEAL, luxSide, type LuxCombo, type LuxNum, type OhlcBar } from "../../utils/luxStrat";
+import { luxSide, type LuxCombo, type LuxNum, type OhlcBar } from "../../utils/luxStrat";
+import { DEFAULT_STRAT_SETTINGS, type StratSettings } from "../../utils/stratSettings";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -52,6 +53,7 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
   private bars: OhlcBar[] = [];
   private nums: LuxNum[] = [];
   private combos: LuxCombo[] = [];
+  private settings: StratSettings = DEFAULT_STRAT_SETTINGS;
 
   private texts: Text[] = [];
   private outlines: Outline[] = [];
@@ -72,10 +74,11 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setData(bars: OhlcBar[], nums: LuxNum[], combos: LuxCombo[]) {
+  setData(bars: OhlcBar[], nums: LuxNum[], combos: LuxCombo[], settings: StratSettings = DEFAULT_STRAT_SETTINGS) {
     this.bars = bars;
     this.nums = nums;
     this.combos = combos;
+    this.settings = settings;
     this.requestUpdate?.();
   }
 
@@ -95,10 +98,11 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
       // plotchar's automatic size: as wide as a candle, within reason.
       const numberSize = Math.round(Math.min(22, Math.max(8, spacing * 0.9)));
       const comboSize = 10;
+      const { upColor, downColor, numbers, combos, outlineThrees } = this.settings;
 
       // How far the pivot combo pushes the number away from the candle.
       const comboAt = new Map<string, LuxCombo>();
-      for (const c of this.combos) comboAt.set(`${c.index}:${c.low ? "below" : "above"}`, c);
+      if (combos) for (const c of this.combos) comboAt.set(`${c.index}:${c.low ? "below" : "above"}`, c);
 
       for (let i = from; i <= to; i++) {
         const bar = this.bars[i];
@@ -108,22 +112,22 @@ export class StratPrimitive implements ISeriesPrimitive<Time> {
         if (x == null || yHigh == null || yLow == null) continue;
         const num = this.nums[i];
         const side = luxSide(num, bar);
-        const color = side === "up" ? LUX_TEAL : LUX_RED;
+        const color = side === "up" ? upColor : downColor;
 
-        if (num === 3 && side) {
+        if (outlineThrees && num === 3 && side) {
           outlines.push({ x, top: yHigh, bottom: yLow, width: bodyWidth, color });
         }
 
         const below = comboAt.get(`${i}:below`);
         const above = comboAt.get(`${i}:above`);
         if (below) {
-          texts.push({ x, y: yLow + GAP, text: below.text, color: LUX_TEAL, above: false, size: comboSize, bold: false });
+          texts.push({ x, y: yLow + GAP, text: below.text, color: upColor, above: false, size: comboSize, bold: false });
         }
         if (above) {
-          texts.push({ x, y: yHigh - GAP, text: above.text, color: LUX_RED, above: true, size: comboSize, bold: false });
+          texts.push({ x, y: yHigh - GAP, text: above.text, color: downColor, above: true, size: comboSize, bold: false });
         }
 
-        if (side && spacing >= MIN_SPACING_FOR_NUMBERS) {
+        if (numbers && side && spacing >= MIN_SPACING_FOR_NUMBERS) {
           const text = num === -2 ? "2" : String(num);
           if (side === "up") {
             const y = yLow + GAP + (below ? comboSize + GAP : 0);

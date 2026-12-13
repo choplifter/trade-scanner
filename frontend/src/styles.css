@@ -7065,3 +7065,68 @@ td.chain-side.chain-stale {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* The Strat's settings (components/chart/StratSettingsDialog.tsx). */
+.strat-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px 12px;
+  font-size: 12px;
+}
+
+.strat-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+
+.strat-settings-row input[type="number"] {
+  width: 64px;
+}
+
+.strat-settings-row input[type="color"] {
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.strat-settings-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.strat-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* "The Strat" row in the Levels menu: its ⚙ sits at the row's right end. */
+.levels-menu-row {
+  display: flex;
+  align-items: center;
+}
+
+.levels-menu-row .levels-menu-item {
+  flex: 1;
+}
+
+.levels-menu-gear {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.levels-menu-gear:hover {
+  color: var(--text-primary);
+  background: var(--row-hover);
+}

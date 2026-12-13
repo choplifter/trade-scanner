@@ -57,4 +57,11 @@ describe("luxStratOver", () => {
     expect(luxStratOver(bars, (i) => i !== 1).nums).toEqual([0, 0, 1]);
     expect(luxStratOver(bars).nums).toEqual([0, 3, 1]);
   });
+
+  it("finds the pivots with the length it is given", () => {
+    const bars = [bar(10, 20), bar(8, 18), bar(6, 16), bar(3, 17), bar(7, 19), bar(9, 21), bar(11, 23)];
+    expect(luxStratOver(bars, undefined, 2).combos.map((c) => c.index)).toEqual([3]);
+    expect(luxStratOver(bars, undefined, 4).combos).toEqual([]);
+    expect(luxStratOver(bars).combos).toEqual([]);
+  });
 });

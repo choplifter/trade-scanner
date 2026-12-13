@@ -40,6 +40,8 @@ export const SYNCED_PREF_KEYS = [
   // single switch a chart not yet switched on its own still follows.
   "chart:stratCharts",
   "chart:strat",
+  // How the Strat is drawn, the LuxAlgo inputs (utils/stratSettings.ts).
+  "chart:stratSettings",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.

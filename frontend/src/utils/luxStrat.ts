@@ -103,10 +103,11 @@ export function luxPivotCombos(bars: OhlcBar[], nums: LuxNum[], length = LUX_PIV
 export function luxStratOver(
   bars: OhlcBar[],
   include?: (index: number) => boolean,
+  length = LUX_PIVOT_LENGTH,
 ): { nums: LuxNum[]; combos: LuxCombo[] } {
   if (!include) {
     const nums = luxNumbers(bars);
-    return { nums, combos: luxPivotCombos(bars, nums) };
+    return { nums, combos: luxPivotCombos(bars, nums, length) };
   }
   const kept: number[] = [];
   bars.forEach((_, i) => {
@@ -118,6 +119,6 @@ export function luxStratOver(
   keptNums.forEach((n, k) => {
     nums[kept[k]] = n;
   });
-  const combos = luxPivotCombos(keptBars, keptNums).map((c) => ({ ...c, index: kept[c.index] }));
+  const combos = luxPivotCombos(keptBars, keptNums, length).map((c) => ({ ...c, index: kept[c.index] }));
   return { nums, combos };
 }
