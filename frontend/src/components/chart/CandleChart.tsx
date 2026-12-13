@@ -37,6 +37,7 @@ import { DEFAULT_VOLUME_PROFILE, type VolumeProfileSettings } from "../../utils/
 import { luxSide, luxStratOver } from "../../utils/luxStrat";
 import { DEFAULT_STRAT_SETTINGS, shownSetups, type StratSettings } from "../../utils/stratSettings";
 import { formatRvol, rvolAlpha, rvolByBar } from "../../utils/rvol";
+import { RvolLabelsPrimitive } from "./rvolLabelsPrimitive";
 import { rgba } from "../../api/chartTheme";
 import { publishCrosshair, subscribeCrosshair } from "../../utils/crosshairSync";
 
@@ -384,6 +385,25 @@ function barToVolume(bar: Bar, palette: ChartPalette, ratio?: number | null): Hi
 /** The volume columns, shaded by RVOL (utils/rvol.ts) when it is on. */
 function volumesFor(bars: Bar[], palette: ChartPalette, ratios: (number | null)[] | null): HistogramData[] {
   return bars.map((bar, i) => barToVolume(bar, palette, ratios ? ratios[i] : undefined));
+}
+
+/** The RVOL numbers on the volume columns, in the candles' colours. */
+function feedRvolLabels(
+  primitive: RvolLabelsPrimitive | null,
+  bars: Bar[],
+  ratios: (number | null)[] | null,
+  palette: ChartPalette,
+) {
+  if (!primitive) return;
+  if (!ratios) {
+    primitive.setData([], palette.up, palette.down);
+    return;
+  }
+  primitive.setData(
+    bars.map((bar, i) => ({ v: bar.v, ratio: ratios[i] ?? null, up: bar.c >= bar.o })),
+    palette.up,
+    palette.down,
+  );
 }
 
 /** Each candle's RVOL: against the same time of day where the chart has
@@ -735,6 +755,7 @@ export function CandleChart({
   // at the top of the volume columns -- written straight to the DOM like
   // the oscillator's.
   const rvolRef = useRef<(number | null)[] | null>(null);
+  const rvolLabelsRef = useRef<RvolLabelsPrimitive | null>(null);
   const rvolReadoutRef = useRef<HTMLDivElement | null>(null);
   function showRvolReadout(index: number | null) {
     const el = rvolReadoutRef.current;
@@ -998,6 +1019,9 @@ export function CandleChart({
     // at 70% of the height; together with the 3px bar spacing that made
     // intraday candles read as far flatter than the same bars elsewhere.
     chart.priceScale("volume").applyOptions({ scaleMargins: VOLUME_MARGINS });
+    const rvolLabels = new RvolLabelsPrimitive();
+    volumeSeries.attachPrimitive(rvolLabels);
+    rvolLabelsRef.current = rvolLabels;
 
     // VWAP overlays the same right-hand price scale as the candles -- it
     // is the day-trading reference line, not a secondary measure.
@@ -1171,6 +1195,7 @@ export function CandleChart({
       chartRef.current = null;
       priceSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      rvolLabelsRef.current = null;
       // Belonged to the series just disposed -- left set, the focus effect
       // would call setMarkers on a dead primitive after a remount.
       markersRef.current = null;
@@ -1492,6 +1517,7 @@ export function CandleChart({
     feedStratLabels(stratPrimitiveRef.current, bars, strat && chartType !== "line", stratRthOnly, stratSettings);
     rvolRef.current = rvol ? rvolFor(bars, rvolByTime) : null;
     volumeSeries.setData(volumesFor(bars, paletteRef.current, rvolRef.current));
+    feedRvolLabels(rvolLabelsRef.current, bars, rvolRef.current, paletteRef.current);
     showRvolReadout(null);
 
     vwapSeries.setData(
@@ -2218,6 +2244,7 @@ export function CandleChart({
       else (priceSeries as ISeriesApi<"Candlestick">).applyOptions(candleOptions(palette, hollowCandles));
     }
     volumeSeriesRef.current?.setData(volumesFor(barsRef.current, palette, rvolRef.current));
+    feedRvolLabels(rvolLabelsRef.current, barsRef.current, rvolRef.current, palette);
     // The position/order/indicative lines carry the palette's colours;
     // rebuild them by nudging their effects' inputs is overkill -- they
     // read positionTargetColor()/positionStopColor() on their next run,
@@ -2256,6 +2283,7 @@ export function CandleChart({
       else (priceSeries as ISeriesApi<"Candlestick">).applyOptions(candleOptions(palette, hollowCandles));
     }
     volumeSeriesRef.current?.setData(volumesFor(barsRef.current, palette, rvolRef.current));
+    feedRvolLabels(rvolLabelsRef.current, barsRef.current, rvolRef.current, palette);
     // The position/order/indicative lines carry the palette's colours;
     // rebuild them by nudging their effects' inputs is overkill -- they
     // read positionTargetColor()/positionStopColor() on their next run,
