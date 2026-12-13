@@ -32,6 +32,8 @@ import { SESSION_FILLS, etMinutes, sessionBandData, sessionBandOptions, sessionK
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
+import { VolumeProfilePrimitive } from "./volumeProfilePrimitive";
+import { DEFAULT_VOLUME_PROFILE, type VolumeProfileSettings } from "../../utils/volumeProfileSettings";
 import { luxSide, luxStratOver } from "../../utils/luxStrat";
 import { DEFAULT_STRAT_SETTINGS, type StratSettings } from "../../utils/stratSettings";
 import { formatRvol, rvolAlpha, rvolByBar } from "../../utils/rvol";
@@ -164,6 +166,16 @@ interface CandleChartProps {
   /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
    * against the candles just before (daily and up). */
   rvolByTime?: boolean;
+  /** The volume profile (utils/volumeProfile.ts) and how it is drawn. */
+  volumeProfile?: VolumeProfileSettings;
+  /** The bars the profile reads its volume from -- the minute bars on an
+   * intraday chart; the chart's own candles when absent. */
+  profileSourceBars?: Bar[];
+  /** Whether this chart has sessions to draw a profile per (intraday, 1h,
+   * 4h); daily and up draw the visible range's. */
+  profileSessions?: boolean;
+  /** Count the profile over the regular session only. */
+  profileRthOnly?: boolean;
 }
 
 /** How many bars of history/future to show either side of a focused pick
@@ -644,6 +656,10 @@ export function CandleChart({
   stratSettings = DEFAULT_STRAT_SETTINGS,
   rvol = false,
   rvolByTime = false,
+  volumeProfile = DEFAULT_VOLUME_PROFILE,
+  profileSourceBars,
+  profileSessions = false,
+  profileRthOnly = false,
 }: CandleChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Hand-drawn lines: the primitive that paints them on the price series,
@@ -668,6 +684,7 @@ export function CandleChart({
   const latestBarsRef = useRef(bars);
   latestBarsRef.current = bars;
   const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
+  const profilePrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
   const chartRef = useRef<IChartApi | null>(null);
@@ -1258,6 +1275,46 @@ export function CandleChart({
       }
     };
   }, [chartType]);
+
+  // The volume profile rides on the price series too, under the candles.
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new VolumeProfilePrimitive();
+    series.attachPrimitive(primitive);
+    profilePrimitiveRef.current = primitive;
+    return () => {
+      profilePrimitiveRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // Already gone with the series or the chart.
+      }
+    };
+  }, [chartType]);
+
+  // Fed apart from the data effect: the profile draws over the candles'
+  // times and prices but sets no series data, so it need not re-set them.
+  useEffect(() => {
+    const primitive = profilePrimitiveRef.current;
+    if (!primitive) return;
+    if (!volumeProfile.on || bars.length === 0) {
+      primitive.setData(null);
+      return;
+    }
+    const keep = (t: number) => !profileRthOnly || sessionKind(t) === "regular";
+    const chartTimes = bars.map((b) => toUnixSeconds(b.t) as number);
+    const source = (profileSourceBars ?? bars)
+      .map((b) => ({ t: toUnixSeconds(b.t) as number, h: b.h, l: b.l, v: b.v }))
+      .filter((b) => keep(b.t));
+    primitive.setData({
+      chartTimes,
+      chartIncluded: chartTimes.map(keep),
+      source,
+      sessionCapable: profileSessions,
+      settings: volumeProfile,
+    });
+  }, [bars, profileSourceBars, volumeProfile, profileSessions, profileRthOnly, chartType]);
 
   // The Strat labels ride on the price series like the drawings, and are
   // re-attached with it.

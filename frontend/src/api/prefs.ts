@@ -44,6 +44,8 @@ export const SYNCED_PREF_KEYS = [
   "chart:stratSettings",
   // Volume shaded by relative volume (utils/rvolSwitch.ts).
   "chart:rvol",
+  // The volume profile, on/off and settings (utils/volumeProfileSettings.ts).
+  "chart:volumeProfile",
   "newsFeed:rankedOnly",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.

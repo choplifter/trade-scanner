@@ -44,6 +44,8 @@ import { setStrat, useStrat } from "../../utils/stratSwitch";
 import { useStratSettings } from "../../utils/stratSettings";
 import { setRvol, useRvol } from "../../utils/rvolSwitch";
 import { RVOL_LOOKBACK } from "../../utils/rvol";
+import { setVolumeProfileSettings, useVolumeProfileSettings } from "../../utils/volumeProfileSettings";
+import { VolumeProfileDialog } from "./VolumeProfileDialog";
 import { StratSettingsDialog } from "./StratSettingsDialog";
 
 interface ChartWidgetProps {
@@ -268,6 +270,8 @@ export function ChartWidget({
   const strat = useStrat(chartId);
   const stratSettings = useStratSettings();
   const rvol = useRvol();
+  const volumeProfile = useVolumeProfileSettings();
+  const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [stratSettingsOpen, setStratSettingsOpen] = useState(false);
 
   // A pick carries the resolution that makes it legible -- a 10:35 intraday
@@ -1117,6 +1121,32 @@ export function ChartWidget({
                   <span className="indicator-swatch" style={{ background: "var(--text-secondary)" }} />
                   RVOL (volume)
                 </label>
+                <div className="levels-menu-row">
+                  <label
+                    className="levels-menu-item"
+                    title="Volume profile, as TradingView's Session / Visible Range Volume Profile: the volume traded at each price, the value area (70% of it) in blue, the POC (the price with the most) as a red line. Per session or for the candles on screen -- see ⚙."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={volumeProfile.on}
+                      onChange={() => setVolumeProfileSettings({ ...volumeProfile, on: !volumeProfile.on })}
+                    />
+                    <span className="indicator-swatch" style={{ background: "rgba(41, 98, 255, 0.6)" }} />
+                    Volume Profile
+                  </label>
+                  <button
+                    type="button"
+                    className="levels-menu-gear"
+                    title="Volume profile settings: session or visible range, rows, value area, width"
+                    aria-label="Volume Profile settings"
+                    onClick={() => {
+                      setLevelsMenuOpen(false);
+                      setProfileSettingsOpen(true);
+                    }}
+                  >
+                    ⚙
+                  </button>
+                </div>
                 {indicatorsWithGex.length > 0 && <div className="levels-menu-divider" />}
                 {indicatorsWithGex.map((indicator) => (
                   <label
@@ -1255,6 +1285,10 @@ export function ChartWidget({
             strat={strat}
             stratSettings={stratSettings}
             rvol={rvol}
+            volumeProfile={volumeProfile}
+            profileSourceBars={option.kind === "intraday" ? (usingReplayBars ? replay.bars : intraday.bars) : undefined}
+            profileSessions={option.kind === "intraday" || option.key === "1h" || option.key === "4h"}
+            profileRthOnly={option.kind === "intraday" && volumeProfile.rthOnly}
             rvolByTime={option.kind === "intraday" || option.key === "1h" || option.key === "4h"}
             stratRthOnly={option.kind === "intraday"}
           />
@@ -1289,6 +1323,7 @@ export function ChartWidget({
         )}
       </div>
       <StratSettingsDialog open={stratSettingsOpen} onClose={() => setStratSettingsOpen(false)} />
+      <VolumeProfileDialog open={profileSettingsOpen} onClose={() => setProfileSettingsOpen(false)} />
     </div>
   );
 
