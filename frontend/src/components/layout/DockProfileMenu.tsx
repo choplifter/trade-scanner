@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { DEVICE_CLASS, deviceOverride, setDeviceOverride } from "../../utils/deviceClass";
 import {
   BUILT_IN_PROFILES,
   applyProfile,
@@ -61,7 +62,8 @@ export function DockProfileMenu() {
         onClick={() => setOpen((v) => !v)}
         title="Named dock arrangements -- switch between them, or save the one on screen under a name"
       >
-        Layout: {active ?? "custom"} ▾
+        Layout: {active ?? "custom"}
+        {DEVICE_CLASS === "tablet" ? " · iPad" : ""} ▾
       </button>
       {open && (
         <div className="dock-profile-menu" role="menu">
@@ -132,6 +134,37 @@ export function DockProfileMenu() {
               {replaces ? "Update" : "Save"}
             </button>
           </form>
+          <div className="dock-profile-sep" />
+          <div
+            className="dock-profile-device"
+            role="group"
+            aria-label="View"
+            title="The iPad view has its own layouts (synced between iPads) and bigger touch targets. Auto picks it on a touch screen up to iPad size. The page reloads."
+          >
+            <span>View</span>
+            {(
+              [
+                ["auto", `Auto (${DEVICE_CLASS === "tablet" ? "iPad" : "Desktop"})`],
+                ["desktop", "Desktop"],
+                ["tablet", "iPad"],
+              ] as const
+            ).map(([value, label]) => {
+              const current = deviceOverride() === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  className={`row-action${current ? " is-active" : ""}`}
+                  aria-pressed={current}
+                  onClick={() => {
+                    if (!current) setDeviceOverride(value);
+                  }}
+                >
+                  {value === "auto" ? (current ? label : "Auto") : label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </span>

@@ -7319,3 +7319,17 @@ html[data-device="tablet"] .chain-table th {
   padding-top: 6px;
   padding-bottom: 6px;
 }
+
+/* The Layout menu's Auto | Desktop | iPad switch (utils/deviceClass.ts). */
+.dock-profile-device {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dock-profile-device > span {
+  margin-right: 4px;
+}
