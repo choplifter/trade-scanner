@@ -3169,23 +3169,46 @@ a.news-feed-headline:hover {
 
 /* The widget's own width decides, not the screen's: on an iPad, or in a
    narrow dock group on the desktop, the chain kept squeezing beside a
-   ticket of fixed width. Below this the ticket goes under the chain and
-   the two scroll together. */
+   ticket of fixed width. Below this the two take turns, switched by the
+   Chain | Ticket buttons: stacked, the chain's own scrolling swallowed
+   every swipe and the ticket under it was never reached. */
 .options-widget {
   container-type: inline-size;
+}
+
+.options-stack-switch {
+  display: none;
+  gap: 4px;
 }
 
 @container (max-width: 1040px) {
   .options-chain-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(280px, 60%) auto;
-    overflow-y: auto;
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .options-chain-layout .options-splitter {
     display: none;
   }
+
+  .options-stack-switch {
+    display: flex;
+  }
+
+  .options-chain-layout[data-stack-view="ticket"] > :not(.spread-ticket) {
+    display: none;
+  }
+
+  .options-chain-layout[data-stack-view="chain"] > .spread-ticket {
+    display: none;
+  }
+
+  .options-chain-layout > .spread-ticket {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
+
 
 .options-splitter {
   cursor: col-resize;

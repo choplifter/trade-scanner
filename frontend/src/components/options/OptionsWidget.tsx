@@ -375,9 +375,16 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
   useEffect(() => {
     const pending = pendingTicketRef.current;
     if (!pending || !symbol || pending.symbol !== symbol || expiries.length === 0) return;
-    if (loadStructure(pending.structure)) pendingTicketRef.current = null;
+    if (loadStructure(pending.structure)) {
+      pendingTicketRef.current = null;
+      // A structure sent here is meant to be traded: show its ticket.
+      setStackView("ticket");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticketSeq, symbol, expiries.length]);
+  // Which half shows while the widget is too narrow for the two side by side
+  // (the @container rule in styles.css); ignored when they are.
+  const [stackView, setStackView] = useState<"chain" | "ticket">("chain");
 
   useEffect(() => {
     const pending = pendingIdeaRef.current;
@@ -835,8 +842,23 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
             )}
             {chainState.error && <p className="order-rejection">{chainState.error}</p>}
             {isTime && longChainState.error && <p className="order-rejection">{longChainState.error}</p>}
+            <div className="options-stack-switch" role="tablist" aria-label="Chain or ticket">
+              {(["chain", "ticket"] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  role="tab"
+                  className={`row-action${stackView === view ? " is-active" : ""}`}
+                  aria-selected={stackView === view}
+                  onClick={() => setStackView(view)}
+                >
+                  {view === "chain" ? "Chain" : "Ticket"}
+                </button>
+              ))}
+            </div>
             <div
               className="options-chain-layout"
+              data-stack-view={stackView}
               ref={layoutRef}
               // A variable rather than gridTemplateColumns, so the narrow
               // layout in styles.css (ticket under the chain) can override it.
