@@ -63,6 +63,7 @@ import { ScreenerTab } from "./ScreenerTab";
 import { OptionOrders } from "./OptionOrders";
 import { SpreadTicket } from "./SpreadTicket";
 import { useTicketTarget } from "./ticketTarget";
+import { DEVICE_CLASS } from "../../utils/deviceClass";
 import {
   builderHandles,
   builderSelection,
@@ -387,6 +388,10 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
   // Which half shows while the widget is too narrow for the two side by side
   // (the @container rule in styles.css); ignored when they are.
   const [stackView, setStackView] = useState<"chain" | "ticket">("chain");
+  // The event and IV notes above the chain: on an iPad they are folded
+  // under a "Notes" button, so the chain has the height.
+  const onTablet = DEVICE_CLASS === "tablet";
+  const [notesOpen, setNotesOpen] = useState(!onTablet);
   // The dock's Ticket panel, when open: the ticket is drawn there instead
   // of beside (or under) the chain.
   const ticketTarget = useTicketTarget();
@@ -744,7 +749,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
               }}
               hint={mode !== "live" ? "[ ] expiry · 5–9 strategy · + − width · drag a leg on the rail, ⇧ moves all" : null}
             />
-            {cot && (
+            {notesOpen && cot && (
               <div className="expiry-events order-hint">
                 <span
                   className={`expiry-event${cot.note ? " wide" : ""}`}
@@ -761,7 +766,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                 </span>
               </div>
             )}
-            {events && (events.earnings || events.macro.length > 0 || events.iv.atm_iv != null) && (
+            {notesOpen && events && (events.earnings || events.macro.length > 0 || events.iv.atm_iv != null) && (
               <div className="expiry-events order-hint">
                 {events.earnings && (
                   <span className="expiry-event" title="The next report FMP lists, and the stock's close-to-close move across its past reports (the close before to the first close after, so a before-open and an after-close report are measured alike).">
@@ -797,6 +802,18 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                   </span>
                 )}
               </div>
+            )}
+            <div className="opt-chain-tools">
+            {onTablet && (cot || events) && (
+              <button
+                type="button"
+                className="row-action"
+                aria-expanded={notesOpen}
+                onClick={() => setNotesOpen((open) => !open)}
+                title="Earnings, macro dates, VIX and the IV readings for this chain"
+              >
+                Notes {notesOpen ? "▴" : "▾"}
+              </button>
             )}
             {shownChain && (
               <div className="iv-curve-block">
@@ -834,6 +851,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                 )}
               </div>
             )}
+            </div>
             {shownChain && (
               <StrikeRail
                 chain={shownChain}
