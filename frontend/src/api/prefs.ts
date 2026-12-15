@@ -27,6 +27,11 @@ export const SYNCED_PREF_KEYS = [
   "layout:dock",
   "layout:grid",
   "layout:mode",
+  // A tablet's own layouts (utils/deviceClass.ts): the iPad's arrangement
+  // follows the person from iPad to iPad without touching the desktop's.
+  "layout:dock:tablet",
+  "layout:grid:tablet",
+  "layout:mode:tablet",
   "chart:cursorMode",
   "chart:visibleIndicators",
   "chart:visibleTradeLevels",

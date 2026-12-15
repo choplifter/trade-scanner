@@ -103,6 +103,8 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  /* Safari on an iPad: 100vh counts the space under its toolbars. */
+  height: 100dvh;
 }
 
 .app-header {
@@ -119,12 +121,22 @@ body {
   font-size: 16px;
   font-weight: 600;
   margin: 0;
+  white-space: nowrap;
 }
 
+/* Wraps onto a second row rather than pushing the page wider than the
+   screen (1503px of header on a 1366px iPad); each item stays whole. */
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.header-actions > * {
+  white-space: nowrap;
 }
 
 .analytics-link {
@@ -1366,6 +1378,7 @@ body {
   position: fixed;
   z-index: 1000;
   min-width: 180px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -2540,8 +2553,14 @@ a.symbol-news-headline {
 }
 
 .modal-panel {
-  min-width: 320px;
-  max-width: 460px;
+  min-width: min(320px, calc(100vw - 16px));
+  max-width: min(460px, calc(100vw - 16px));
+  /* Never taller than the screen: the body below scrolls instead. dvh
+     follows Safari's toolbars on an iPad; vh is the fallback. */
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2550,10 +2569,23 @@ a.symbol-news-headline {
 
 /* A dialog with real content (Settings): wider, capped by the viewport,
    its body scrolls instead of the panel growing past the screen. */
+.modal-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.modal-panel-wide > .modal-panel-body {
+  display: flex;
+  flex-direction: column;
+}
+
 .modal-panel.modal-panel-wide {
   width: min(840px, 94vw);
   max-width: none;
   max-height: 90vh;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3127,12 +3159,32 @@ a.news-feed-headline:hover {
 
 .options-chain-layout {
   display: grid;
-  /* The ticket column's width is set inline from the settings; the 8px
-     middle column is the splitter. */
-  grid-template-columns: minmax(0, 1fr) 8px 360px;
+  /* The ticket column's width comes in as --ticket-width from the
+     settings; the 8px middle column is the splitter. */
+  grid-template-columns: minmax(0, 1fr) 8px var(--ticket-width, 360px);
   gap: 8px;
   flex: 1;
   min-height: 0;
+}
+
+/* The widget's own width decides, not the screen's: on an iPad, or in a
+   narrow dock group on the desktop, the chain kept squeezing beside a
+   ticket of fixed width. Below this the ticket goes under the chain and
+   the two scroll together. */
+.options-widget {
+  container-type: inline-size;
+}
+
+@container (max-width: 1040px) {
+  .options-chain-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(280px, 60%) auto;
+    overflow-y: auto;
+  }
+
+  .options-chain-layout .options-splitter {
+    display: none;
+  }
 }
 
 .options-splitter {
@@ -3161,6 +3213,9 @@ a.news-feed-headline:hover {
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
+  /* Fifteen columns stay readable; a narrower chain scrolls sideways
+     rather than squeezing the prices into each other. */
+  min-width: 640px;
 }
 
 .chain-table thead th {
@@ -7150,4 +7205,50 @@ td.chain-side.chain-stale {
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   pointer-events: none;
+}
+
+/* --- Tablet (an iPad; utils/deviceClass.ts sets <html data-device>) ------
+   Fingers, not a mouse: larger targets where the desktop's are a few
+   pixels high, and the header tighter so it wraps less. */
+html[data-device="tablet"] .app-header {
+  padding: 6px 10px;
+  gap: 10px;
+}
+
+html[data-device="tablet"] .header-actions {
+  gap: 6px 8px;
+}
+
+html[data-device="tablet"] .dv-dockview {
+  --dv-tabs-and-actions-container-height: 40px;
+}
+
+html[data-device="tablet"] .modal-close {
+  min-width: 40px;
+  min-height: 40px;
+  font-size: 24px;
+}
+
+html[data-device="tablet"] .row-action {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+html[data-device="tablet"] .levels-menu label,
+html[data-device="tablet"] .levels-menu button {
+  min-height: 34px;
+}
+
+/* A wider splitter to drag with a finger -- only while the ticket is
+   beside the chain, not once it sits under it (the @container above). */
+@container (min-width: 1041px) {
+  html[data-device="tablet"] .options-chain-layout {
+    grid-template-columns: minmax(0, 1fr) 16px var(--ticket-width, 360px);
+  }
+}
+
+html[data-device="tablet"] .chain-table td,
+html[data-device="tablet"] .chain-table th {
+  padding-top: 6px;
+  padding-bottom: 6px;
 }

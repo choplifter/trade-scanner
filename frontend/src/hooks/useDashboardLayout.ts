@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getStored, setStored, subscribeRemote } from "../api/prefs";
+import { layoutKey } from "../utils/deviceClass";
 
 import type { Layout } from "react-grid-layout";
 
@@ -122,8 +123,9 @@ export const DEFAULT_LAYOUT: Layout = [
   { i: "earnings", x: 0, y: 40, w: 12, h: 6, minW: 4, minH: 3 },
 ];
 
-const LAYOUT_STORAGE_KEY = "layout:grid";
-const MODE_STORAGE_KEY = "layout:mode";
+// Per kind of screen, as the dock's (utils/deviceClass.ts).
+const LAYOUT_STORAGE_KEY = layoutKey("layout:grid");
+const MODE_STORAGE_KEY = layoutKey("layout:mode");
 /** Bump when WIDGET_IDS or the grid geometry changes incompatibly; a stored
  * layout with a different version is discarded rather than migrated. */
 // 2: briefly added a separate "screener" widget.

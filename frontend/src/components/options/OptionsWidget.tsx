@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { NATENBERG, withBook } from "./bookRefs";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
@@ -838,7 +838,9 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
             <div
               className="options-chain-layout"
               ref={layoutRef}
-              style={{ gridTemplateColumns: `minmax(0, 1fr) 8px ${ticketWidth}px` }}
+              // A variable rather than gridTemplateColumns, so the narrow
+              // layout in styles.css (ticket under the chain) can override it.
+              style={{ "--ticket-width": `${ticketWidth}px` } as CSSProperties}
             >
               {shownChain ? (
                 <ChainTable

@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { DockviewApi, SerializedDockview } from "dockview-react";
 
 import { getStored, setStored, subscribeRemote } from "../../api/prefs";
+import { DEVICE_CLASS, layoutKey } from "../../utils/deviceClass";
 import { WIDGET_TITLES, type DockWidgetId, type PanelParams } from "./dockShared";
 
 type Direction = "left" | "right" | "above" | "below" | "within";
@@ -29,6 +30,10 @@ export function addWidgetPanel(
  * tabbed together below) -- the starting point for a first-ever mount, or
  * whenever nothing usable is saved. */
 export function buildDefaultLayout(api: DockviewApi) {
+  if (DEVICE_CLASS === "tablet") {
+    buildTabletDefault(api);
+    return;
+  }
   addWidgetPanel(api, "scanner");
   addWidgetPanel(api, "chart", { referencePanel: "scanner", direction: "right" });
   addWidgetPanel(api, "trading", { referencePanel: "chart", direction: "right" });
@@ -43,6 +48,22 @@ export function buildDefaultLayout(api: DockviewApi) {
   addWidgetPanel(api, "trade_journal", { referencePanel: "ideas", direction: "within" });
   addWidgetPanel(api, "options", { referencePanel: "trading", direction: "within" });
   addWidgetPanel(api, "earnings", { referencePanel: "ideas", direction: "within" });
+}
+
+/** The same widgets on an iPad: two columns of tabs instead of six groups,
+ * so every widget gets a usable width -- the lists on the left, what a
+ * symbol opens (chart, chain and ticket, the rest) on the right. */
+function buildTabletDefault(api: DockviewApi) {
+  addWidgetPanel(api, "watchlist");
+  for (const id of ["scanner", "symbol_info", "news_feed", "ideas", "earnings"] as const) {
+    addWidgetPanel(api, id, { referencePanel: "watchlist", direction: "within" });
+  }
+  api.getPanel("watchlist")?.api.setActive();
+  addWidgetPanel(api, "chart", { referencePanel: "watchlist", direction: "right" }, { width: share(api, "width", 0.7) });
+  for (const id of ["options", "trading", "gex_plan", "benchmark", "history", "replay", "trade_journal"] as const) {
+    addWidgetPanel(api, id, { referencePanel: "chart", direction: "within" });
+  }
+  api.getPanel("chart")?.api.setActive();
 }
 
 /** Share of the dock's width or height, for a new group's initial size. */
@@ -139,7 +160,7 @@ export const BUILT_IN_PROFILES: readonly BuiltInProfile[] = [
 
 // --- Named layouts --------------------------------------------------------
 
-const PROFILES_KEY = "layout:dock:profiles";
+const PROFILES_KEY = layoutKey("layout:dock:profiles");
 const PROFILES_VERSION = 1;
 
 export interface DockProfilesState {

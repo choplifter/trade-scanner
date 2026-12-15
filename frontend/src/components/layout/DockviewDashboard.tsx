@@ -11,6 +11,7 @@ import type {
 import "dockview-react/dist/styles/dockview.css";
 
 import { getStored, setStored, subscribeRemote } from "../../api/prefs";
+import { layoutKey } from "../../utils/deviceClass";
 import { ChartCopyPanel } from "./ChartCopyPanel";
 import { DockTab } from "./DockTab";
 import { buildDefaultLayout, clearActiveProfile, publishClosedIds, registerDockApi } from "./dockLayouts";
@@ -87,7 +88,8 @@ function openWidgetIds(api: DockviewApi): Set<DockWidgetId> {
   );
 }
 
-const DOCK_LAYOUT_KEY = "layout:dock";
+// Per kind of screen: an iPad keeps its own arrangement (utils/deviceClass.ts).
+const DOCK_LAYOUT_KEY = layoutKey("layout:dock");
 /** Bump when buildDefaultLayout's widget set changes -- same
  * discard-rather-than-migrate convention as useDashboardLayout's
  * LAYOUT_VERSION, for the same reason: a saved layout missing a newly

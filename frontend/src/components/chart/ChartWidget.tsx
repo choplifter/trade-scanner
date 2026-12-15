@@ -1083,7 +1083,9 @@ export function ChartWidget({
                 className="levels-menu"
                 role="menu"
                 ref={levelsMenuRef}
-                style={{ top: levelsMenuPos.top, left: levelsMenuPos.left }}
+                // Down to the bottom of the screen at most, scrolling beyond:
+                // the indicator list is taller than an iPad held landscape.
+                style={{ top: levelsMenuPos.top, left: levelsMenuPos.left, maxHeight: `calc(100dvh - ${levelsMenuPos.top + 8}px)` }}
               >
                 <div className="levels-menu-row">
                   <label

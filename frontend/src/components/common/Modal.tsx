@@ -137,7 +137,9 @@ export function Modal({ open, title, onClose, children, className, modeless = fa
           ×
         </button>
       </div>
-      {children}
+      {/* Scrolls on its own, so a dialog taller than the screen (an iPad
+          held either way) keeps its header -- and its close button. */}
+      <div className="modal-panel-body">{children}</div>
     </div>
   );
 
