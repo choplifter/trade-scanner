@@ -3181,6 +3181,16 @@ a.news-feed-headline:hover {
   gap: 4px;
 }
 
+/* The ticket sits in the dock's Ticket panel: the chain alone, full width.
+   The extra class outweighs the tablet's wider-splitter rule below. */
+.options-widget .options-chain-layout[data-ticket-elsewhere] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.options-chain-layout[data-ticket-elsewhere] > .options-splitter {
+  display: none;
+}
+
 @container (max-width: 1040px) {
   .options-chain-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -3195,7 +3205,7 @@ a.news-feed-headline:hover {
     display: flex;
   }
 
-  .options-chain-layout[data-stack-view="ticket"] > :not(.spread-ticket) {
+  .options-chain-layout[data-stack-view="ticket"]:not([data-ticket-elsewhere]) > :not(.spread-ticket) {
     display: none;
   }
 
@@ -7044,6 +7054,17 @@ td.chain-side.chain-stale {
   min-width: 0;
   font-size: 12px;
   padding: 3px 6px;
+}
+
+/* The dock's Ticket panel: the Options widget draws the ticket into the
+   target; the note shows only while nothing is drawn there. */
+.options-ticket-body {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.options-ticket-target:not(:empty) + .options-ticket-empty {
+  display: none;
 }
 
 /* The dock's Risk chart panel: the ticket's payoff at the panel's size. */

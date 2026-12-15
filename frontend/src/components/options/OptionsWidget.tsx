@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { NATENBERG, withBook } from "./bookRefs";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
@@ -61,6 +62,7 @@ import { ClosedSpreadsTab } from "./ClosedSpreadsTab";
 import { ScreenerTab } from "./ScreenerTab";
 import { OptionOrders } from "./OptionOrders";
 import { SpreadTicket } from "./SpreadTicket";
+import { useTicketTarget } from "./ticketTarget";
 import {
   builderHandles,
   builderSelection,
@@ -385,6 +387,10 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
   // Which half shows while the widget is too narrow for the two side by side
   // (the @container rule in styles.css); ignored when they are.
   const [stackView, setStackView] = useState<"chain" | "ticket">("chain");
+  // The dock's Ticket panel, when open: the ticket is drawn there instead
+  // of beside (or under) the chain.
+  const ticketTarget = useTicketTarget();
+  const placeTicket = (node: ReactNode) => (ticketTarget ? createPortal(node, ticketTarget) : node);
 
   useEffect(() => {
     const pending = pendingIdeaRef.current;
@@ -842,6 +848,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
             )}
             {chainState.error && <p className="order-rejection">{chainState.error}</p>}
             {isTime && longChainState.error && <p className="order-rejection">{longChainState.error}</p>}
+            {!ticketTarget && (
             <div className="options-stack-switch" role="tablist" aria-label="Chain or ticket">
               {(["chain", "ticket"] as const).map((view) => (
                 <button
@@ -856,9 +863,11 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                 </button>
               ))}
             </div>
+            )}
             <div
               className="options-chain-layout"
               data-stack-view={stackView}
+              data-ticket-elsewhere={ticketTarget ? "" : undefined}
               ref={layoutRef}
               // A variable rather than gridTemplateColumns, so the narrow
               // layout in styles.css (ticket under the chain) can override it.
@@ -895,7 +904,8 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                   updateSettings({ optionsTicketWidth: 360 });
                 }}
               />
-              {expiry && (
+              {expiry &&
+                placeTicket(
                 <SpreadTicket
                   symbol={symbol}
                   expiry={expiry}
@@ -936,8 +946,8 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
                   onPicking={setPicking}
                   shortTarget={shortTarget}
                   onShortTarget={setShortTarget}
-                />
-              )}
+                />,
+                )}
             </div>
           </>
         )}

@@ -21,6 +21,7 @@ import {
   OptionsRecordPanel,
   OptionsRiskPanel,
   OptionsScreenerPanel,
+  OptionsTicketPanel,
   OptionsSpreadsPanel,
 } from "./components/options/OptionsPanels";
 import type { DockWidgetId } from "./components/layout/dockShared";
@@ -254,6 +255,7 @@ function AppShell({ user, onLogout }: AppShellProps) {
     () => ({
       ...widgets,
       options_risk: <OptionsRiskPanel key="options_risk" />,
+      options_ticket: <OptionsTicketPanel key="options_ticket" />,
       options_screener: <OptionsScreenerPanel key="options_screener" onSelectSymbol={selectSymbol} />,
       options_spreads: (
         <OptionsSpreadsPanel

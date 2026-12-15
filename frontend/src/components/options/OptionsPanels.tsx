@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { modeBadge, type TradingMode } from "../../api/tradingMode";
 import { useSpreads } from "../../hooks/useSpreads";
@@ -10,6 +10,7 @@ import { RollTicket, type RollTarget } from "./RollTicket";
 import { ScreenerTab } from "./ScreenerTab";
 import { TrackRecordTab } from "./TrackRecordTab";
 import { useTicketPayoff } from "./ticketPayoff";
+import { setTicketTarget } from "./ticketTarget";
 
 /**
  * Parts of the Options widget as panels of their own, for the dock only:
@@ -18,6 +19,27 @@ import { useTicketPayoff } from "./ticketPayoff";
  * Options widget keeps every one of them as a tab too -- these are extra
  * places to put them, not a replacement.
  */
+
+/** The spread ticket in a panel of its own. The Options widget draws it
+ * here (see ticketTarget.ts) and leaves it out of its own layout while
+ * this panel is open, so the chain gets the widget's full width. */
+export function OptionsTicketPanel() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setTicketTarget(ref.current);
+    return () => setTicketTarget(null);
+  }, []);
+  return (
+    <div className="widget options-ticket-panel">
+      <div className="widget-body options-ticket-body">
+        <div ref={ref} className="options-ticket-target" />
+        <div className="widget-empty options-ticket-empty">
+          The ticket shows here while the Options widget is open and has a symbol with an expiry.
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** The ticket's risk chart, filling the panel. Follows whatever structure
  * the spread ticket shows (see ticketPayoff.ts). */

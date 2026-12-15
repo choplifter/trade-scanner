@@ -12,6 +12,7 @@ import { WIDGET_IDS, type WidgetId } from "../../hooks/useDashboardLayout";
  * each, so a new WidgetId would cost every saved grid. */
 export type DockOnlyWidgetId =
   | "options_risk"
+  | "options_ticket"
   | "options_screener"
   | "options_spreads"
   | "options_record"
@@ -22,6 +23,7 @@ export type DockOnlyWidgetId =
 
 export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "options_risk",
+  "options_ticket",
   "options_screener",
   "options_spreads",
   "options_record",
@@ -63,6 +65,7 @@ export const WIDGET_TITLES: Record<DockWidgetId, string> = {
   options: "Options",
   earnings: "Earnings",
   options_risk: "Risk chart",
+  options_ticket: "Ticket",
   options_screener: "Options screener",
   options_spreads: "Open spreads",
   options_record: "Prediction record",
