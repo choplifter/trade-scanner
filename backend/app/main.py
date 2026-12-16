@@ -1,6 +1,8 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 
 import anthropic
 import httpx
@@ -23,8 +25,9 @@ from app.playbooks.runner import PlaybookRunner
 from app.playbooks.store import PlaybookStore
 from app.routers import playbooks as playbooks_router
 from app.alpaca.client import AlpacaClients
-from app.alpaca.universe import build_universes, list_active_equity_symbols
+from app.alpaca import universe_snapshot
 from app.auth.dependency import get_current_user
+from app.services.market_clock import ET
 from app.auth.store import UserStore
 from app.broker.crypto import secret_box_from_settings
 from app.broker.resolver import BrokerResolver, operator_data_credentials
@@ -89,6 +92,9 @@ from app.ws.screen_subscriptions import ScreenSubscriptions
 logger = logging.getLogger(__name__)
 
 
+_UNIVERSE_REFRESH_DELAY_SECONDS = 60.0
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
@@ -99,6 +105,8 @@ async def lifespan(app: FastAPI):
             "`python -c \"import secrets; print(secrets.token_hex(32))\"` and set it in backend/.env."
         )
     app.state.settings = settings
+    # What a restart can reuse instead of fetching again (app.core.disk_cache).
+    restart_cache = Path(settings.scanner_history_db_path).resolve().parent / ".cache" / "restart"
 
     user_store = UserStore(settings.scanner_history_db_path)
     await user_store.init_schema()
@@ -155,7 +163,9 @@ async def lifespan(app: FastAPI):
     # Next-report dates for the options suggestion, on the FMP key the app
     # already has. Without one it answers "not known" throughout, which is
     # never read as "no earnings coming" -- see app.market_data.earnings.
-    app.state.earnings_calendar = EarningsCalendar(settings.fmp_api_key)
+    app.state.earnings_calendar = EarningsCalendar(
+        settings.fmp_api_key, cache_path=restart_cache / "earnings_dates.json"
+    )
     # The coming weeks' FOMC/CPI/NFP/PCE/GDP dates for the expiry strip and
     # the Optimizer -- same key, same posture (app.market_data.macro_calendar).
     app.state.macro_calendar = MacroCalendar(settings.fmp_api_key)
@@ -244,7 +254,7 @@ async def lifespan(app: FastAPI):
     # Positioning behind the commodity ETFs (app.market_data.cot): keyless,
     # weekly, and on the same client for the same reason as the two above.
     app.state.cot = CotCache(fundamentals_client)
-    fundamentals = FundamentalsCache(settings, fundamentals_client)
+    fundamentals = FundamentalsCache(settings, fundamentals_client, cache_path=restart_cache / "fundamentals.json")
     app.state.fundamentals = fundamentals
 
     # Shares the fundamentals client: both talk to FMP with the same key and
@@ -258,29 +268,36 @@ async def lifespan(app: FastAPI):
     news_feed_tracker = NewsFeedTracker(ring_buffer_size=settings.news_feed_ring_buffer_size)
     app.state.news_feed_tracker = news_feed_tracker
 
+    universe: dict = {}
+    options_universe: dict = {}
+    all_symbols: list = []
+    universe_path = restart_cache / "universe.json"
+    snapshot = None
     if settings.has_credentials:
-        try:
-            universes = await build_universes(clients, settings)
-            universe, options_universe = universes.scanner, universes.options
-        except Exception:
-            logger.exception("Failed to build universe at startup -- scanners will stay empty")
-            universe, options_universe = {}, {}
-        try:
-            all_symbols = await list_active_equity_symbols(clients)
-        except Exception:
-            logger.exception(
-                "Failed to fetch the full symbol list -- watchlist autocomplete will "
-                "fall back to the (narrower) scanner universe"
+        snapshot = await asyncio.to_thread(universe_snapshot.load, universe_path, settings)
+        if snapshot is not None:
+            logger.info(
+                "Universe from the snapshot of %s: %d scanner, %d options symbols",
+                snapshot.built_on, len(snapshot.universes.scanner), len(snapshot.universes.options),
             )
-            all_symbols = []
+        else:
+            try:
+                snapshot = await universe_snapshot.build(clients, settings)
+                if snapshot.universes.scanner:
+                    await asyncio.to_thread(universe_snapshot.save, universe_path, settings, snapshot)
+            except Exception:
+                logger.exception("Failed to build universe at startup -- scanners will stay empty")
+        if snapshot is not None:
+            # Copies: the movers backstop adds to the pool in use, and the
+            # refresh below has to tell those from the built ones.
+            universe = dict(snapshot.universes.scanner)
+            options_universe = dict(snapshot.universes.options)
+            all_symbols = snapshot.all_symbols
     else:
         logger.warning(
             "No Alpaca credentials configured. Copy backend/.env.example to backend/.env "
             "and fill in ALPACA_API_KEY_ID/ALPACA_API_SECRET_KEY to get live data."
         )
-        universe = {}
-        options_universe = {}
-        all_symbols = []
     app.state.universe = universe
     # The options screener's own pool: a wider price band and ETFs kept.
     # See app.alpaca.universe.Universes for why it is not the scanner's.
@@ -346,18 +363,34 @@ async def lifespan(app: FastAPI):
     )
     app.state.options_wiring = options_wiring
 
-    try:
-        # So a same-day restart (or a first-ever start after the open)
-        # still gets a real "premarket gainers" snapshot instead of it
-        # silently mirroring "gainers" until tomorrow's market open.
-        await engine.backfill_premarket_snapshot()
-    except Exception:
-        logger.exception("Premarket backfill failed -- premarket_gainers will mirror gainers")
+    async def run_scanner() -> None:
+        # Ahead of the first poll, but not of the app itself: a chart or an
+        # order has no need to wait for the scanner's backfills.
+        try:
+            # So a same-day restart (or a first-ever start after the open)
+            # still gets a real "premarket gainers" snapshot instead of it
+            # silently mirroring "gainers" until tomorrow's market open.
+            await engine.backfill_premarket_snapshot()
+        except Exception:
+            logger.exception("Premarket backfill failed -- premarket_gainers will mirror gainers")
+        try:
+            await engine.backfill_latest_session_rows()
+        except Exception:
+            logger.exception("Latest-session rows backfill failed -- scanners may show empty when closed")
+        await engine.run_loop()
 
-    try:
-        await engine.backfill_latest_session_rows()
-    except Exception:
-        logger.exception("Latest-session rows backfill failed -- scanners may show empty when closed")
+    async def refresh_universe() -> None:
+        if snapshot is None or not snapshot.needs_refresh(datetime.now(ET).date()):
+            return
+        # The open tabs all reload right after a restart; let them go first.
+        await asyncio.sleep(_UNIVERSE_REFRESH_DELAY_SECONDS)
+        fresh = await universe_snapshot.refresh(
+            universe_path, clients, settings, snapshot, universe, options_universe
+        )
+        if fresh is not None:
+            app.state.all_symbols = fresh.all_symbols
+            # The closed-market rows were made from the previous pool.
+            await engine.backfill_latest_session_rows()
 
     # The market-wide news websocket (see app.market_data.news_stream);
     # the engine's once-a-minute poll remains the backstop.
@@ -366,7 +399,8 @@ async def lifespan(app: FastAPI):
     if settings.has_credentials and settings.news_stream_enabled:
         news_stream.start()
 
-    scanner_task = asyncio.create_task(engine.run_loop())
+    scanner_task = asyncio.create_task(run_scanner())
+    universe_task = asyncio.create_task(refresh_universe())
     sim_fill_task = asyncio.create_task(
         run_sim_fill_loop(clients, settings, sim_store, replay_store=replay_store, wiring=options_wiring)
     )
@@ -436,6 +470,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         scanner_task.cancel()
+        universe_task.cancel()
         sim_fill_task.cancel()
         options_trigger_task.cancel()
         zero_dte_close_task.cancel()

@@ -27,11 +27,15 @@ a trading session, and this would otherwise be one FMP call per suggestion.
 
 import asyncio
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 
 import httpx
+
+from app.core.disk_cache import read_json, write_json
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +46,9 @@ CACHE_TTL_SECONDS = 24 * 60 * 60
 # A failed call is kept only this long. A day of "nothing known" after a
 # timeout reads, to the options screen, as "no report before expiry".
 FAILED_TTL_SECONDS = 5 * 60
+# New answers are written to disk together, this long after the first: they
+# arrive a few hundred at a time when a screen runs.
+KEEP_DELAY_SECONDS = 5.0
 # FMP fetches in flight at once. A universe screen asks for a few hundred
 # symbols together; unbounded, measured 2026-11-05, 16 of 100 new symbols
 # failed on a connect timeout.
@@ -149,6 +156,7 @@ class EarningsCalendar:
         now=time.monotonic,
         today=date.today,
         client: httpx.AsyncClient | None = None,
+        cache_path: Path | None = None,
     ) -> None:
         self._api_key = api_key
         self._ttl = ttl
@@ -156,10 +164,54 @@ class EarningsCalendar:
         self._today = today
         self._client = client
         self._entries: dict[str, _Entry] = {}
+        # The day's answers, kept for the next restart: every open chart and
+        # watchlist asks again at once, on FMP's per-minute limit.
+        self._cache_path = cache_path
+        self._keep_pending = False
+        self._restore()
         self._locks: dict[str, asyncio.Lock] = {}
         # Made on first use, per event loop: a Semaphore binds to the loop
         # that first waits on it (see app.fundamentals.cache).
         self._gate: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+    def _restore(self) -> None:
+        data = read_json(self._cache_path)
+        today = self._today()
+        # An entry only holds for the day it was fetched (see report_dates).
+        if data is None or data.get("on_date") != today.isoformat():
+            return
+        try:
+            self._entries = {
+                symbol: _Entry(
+                    dates=[date.fromisoformat(d) for d in dates], fetched_at=self._now(), on_date=today
+                )
+                for symbol, dates in data["symbols"].items()
+            }
+        except (KeyError, TypeError, ValueError, AttributeError):
+            logger.warning("Ignoring the kept earnings dates: not the expected shape")
+
+    def _keep_soon(self) -> None:
+        """On a timer thread rather than a task: the analytics pages ask
+        from event loops that end with the answer."""
+        if self._cache_path is None or self._keep_pending:
+            return
+        self._keep_pending = True
+        timer = threading.Timer(KEEP_DELAY_SECONDS, self._keep)
+        timer.daemon = True
+        timer.start()
+
+    def _keep(self) -> None:
+        self._keep_pending = False
+        today = self._today()
+        data = {
+            "on_date": today.isoformat(),
+            "symbols": {
+                symbol: [d.isoformat() for d in entry.dates]
+                for symbol, entry in list(self._entries.items())
+                if entry.on_date == today and not entry.failed
+            },
+        }
+        write_json(self._cache_path, data)
 
     def _semaphore(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
@@ -208,6 +260,7 @@ class EarningsCalendar:
             self._entries[symbol] = _Entry(
                 dates=list(dates or []), fetched_at=self._now(), on_date=today, failed=dates is None
             )
+            self._keep_soon()
             return list(dates or [])
 
     async def next_earnings(self, symbol: str) -> EarningsDate | None:

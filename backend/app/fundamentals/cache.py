@@ -20,10 +20,12 @@ import logging
 import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 
 from app.core.config import Settings
+from app.core.disk_cache import read_json, write_json
 from app.fundamentals.client import ERROR_RETRY_SECONDS, fetch_float_and_market_cap
 from app.fundamentals.finra_short_interest import fetch_latest_short_interest
 from app.fundamentals.float_bulk import fetch_all_float
@@ -39,7 +41,10 @@ _MAX_CONCURRENT_FETCHES = 2
 
 
 class FundamentalsCache:
-    def __init__(self, settings: Settings, client: httpx.AsyncClient):
+    def __init__(self, settings: Settings, client: httpx.AsyncClient, cache_path: Path | None = None):
+        """`cache_path`: where the data is kept between runs. Without it every
+        restart asked for some 160 symbols again, two calls each, and ran
+        into FMP's per-minute limit doing it."""
         self.settings = settings
         self._client = client
         self._data: dict[str, FundamentalsData] = {}
@@ -51,6 +56,63 @@ class FundamentalsCache:
         # is populated per ranked symbol. See float_bulk.fetch_all_float.
         self._float_shares: dict[str, float] = {}
         self._float_fetched_at: float = -float("inf")
+        self._cache_path = cache_path
+        self._restore()
+
+    def _restore(self) -> None:
+        """Ages are kept as wall-clock times and turned back into this
+        process's monotonic ones, so each entry goes stale when it would
+        have without the restart."""
+        data = read_json(self._cache_path)
+        if data is None:
+            return
+        offset = time.monotonic() - time.time()
+        try:
+            entries = {
+                symbol: (FundamentalsData.model_validate(row["data"]), float(row["fetched_at"]) + offset)
+                for symbol, row in data["symbols"].items()
+            }
+            bulk = {
+                name: (
+                    {symbol: float(value) for symbol, value in data[name]["shares"].items()},
+                    float(data[name]["fetched_at"]) + offset,
+                )
+                for name in ("float", "short_interest")
+                if data.get(name)
+            }
+        except (KeyError, TypeError, ValueError, AttributeError):
+            logger.warning("Ignoring the kept fundamentals: not the expected shape")
+            return
+        self._data = {symbol: entry for symbol, (entry, _) in entries.items()}
+        self._fetched_at = {symbol: at for symbol, (_, at) in entries.items()}
+        if "float" in bulk:
+            self._float_shares, self._float_fetched_at = bulk["float"]
+        if "short_interest" in bulk:
+            self._short_interest_shares, self._short_interest_fetched_at = bulk["short_interest"]
+
+    async def _keep(self) -> None:
+        if self._cache_path is None:
+            return
+        now = time.monotonic()
+        offset = time.time() - now
+        # Copied here, on the loop; only the writing goes to a thread.
+        data = {
+            "symbols": {
+                symbol: {"data": entry.model_dump(mode="json"), "fetched_at": self._fetched_at[symbol] + offset}
+                for symbol, entry in list(self._data.items())
+                # Long unasked-for symbols drop out rather than pile up.
+                if now - self._fetched_at.get(symbol, -float("inf")) < 2 * self.settings.fundamentals_refresh_interval
+            }
+        }
+        # An empty bulk file was a failed fetch: not worth keeping.
+        if self._float_shares:
+            data["float"] = {"shares": self._float_shares, "fetched_at": self._float_fetched_at + offset}
+        if self._short_interest_shares:
+            data["short_interest"] = {
+                "shares": self._short_interest_shares,
+                "fetched_at": self._short_interest_fetched_at + offset,
+            }
+        await asyncio.to_thread(write_json, self._cache_path, data)
 
     @property
     def http_client(self):
@@ -170,6 +232,7 @@ class FundamentalsCache:
 
         semaphore = asyncio.Semaphore(_MAX_CONCURRENT_FETCHES)
         await asyncio.gather(*(self._refresh_one(s, semaphore) for s in stale))
+        await self._keep()
 
     async def _ensure_short_interest_file_fresh(self) -> None:
         now = time.monotonic()

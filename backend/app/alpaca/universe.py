@@ -149,17 +149,19 @@ async def list_active_equity_symbols(clients: AlpacaClients) -> list[SymbolSugge
     build_universe's own result deliberately excludes both an ETF (see
     _looks_like_etf) and anything outside settings.universe_min/max_price:
     neither belongs in a day-trading scanner, but either is a completely
-    normal thing to want on a personal watchlist (SPY, AAPL). A second
-    get_all_assets call rather than reusing build_universe's own -- this
-    runs once at startup same as that does, and keeps autocomplete from
-    being coupled to the scanner's filtering pipeline.
+    normal thing to want on a personal watchlist (SPY, AAPL). Startup calls
+    suggestions_from_assets on the asset list it already holds instead (see
+    universe_snapshot.build).
 
     Carries name/exchange (not just the bare symbol) so the suggestion
     dropdown can show "Apple Inc. -- NASDAQ" next to "AAPL" -- disambiguating
     a ticker from memory alone is exactly what a search-as-you-type box is
     for.
     """
-    assets = await asyncio.to_thread(_fetch_active_equity_assets, clients)
+    return suggestions_from_assets(await asyncio.to_thread(_fetch_active_equity_assets, clients))
+
+
+def suggestions_from_assets(assets: list) -> list[SymbolSuggestion]:
     return sorted(
         (
             SymbolSuggestion(symbol=a.symbol, name=a.name, exchange=a.exchange.value)
@@ -185,6 +187,8 @@ class Universes:
 
     scanner: dict[str, UniverseSymbol]
     options: dict[str, UniverseSymbol]
+    # False when a batch of symbols was given up on: the pools have holes.
+    complete: bool = True
 
 
 async def build_universe(clients: AlpacaClients, settings: Settings) -> dict[str, UniverseSymbol]:
@@ -225,18 +229,20 @@ async def _bars_for_batch(clients: AlpacaClients, batch: list[str], start: datet
     return None
 
 
-async def build_universes(clients: AlpacaClients, settings: Settings) -> Universes:
+async def build_universes(clients: AlpacaClients, settings: Settings, assets: list | None = None) -> Universes:
     """Build both pools of symbols from one pass over the daily bars.
 
     Two passes: (1) list all tradable US equities and cheaply filter by
     exchange/ticker shape, (2) pull 20 daily bars per candidate to compute
     average volume/dollar-volume, then filter by price range and liquidity
     and cap the result so the scanner engine's snapshot-polling loop stays
-    within Alpaca's rate limits.
+    within Alpaca's rate limits. `assets` spares the first when the caller
+    already has the list.
     """
     # alpaca-py is a blocking/requests-based SDK -- offload to a thread so
     # this startup call doesn't stall the event loop for other requests.
-    assets = await asyncio.to_thread(_fetch_active_equity_assets, clients)
+    if assets is None:
+        assets = await asyncio.to_thread(_fetch_active_equity_assets, clients)
 
     # One candidate list for both pools: ETFs are carried through the bar
     # pass and dropped from the scanner's pool at the end, so SPY and IWM
@@ -314,7 +320,9 @@ async def build_universes(clients: AlpacaClients, settings: Settings) -> Univers
         len(options_pool),
         settings.max_options_universe_size,
     )
-    return Universes(scanner=scanner_pool, options=options_pool)
+    return Universes(
+        scanner=scanner_pool, options=options_pool, complete=all(bar_set is not None for bar_set in bar_sets)
+    )
 
 
 def _top_by_dollar_volume(pool: dict[str, UniverseSymbol], cap: int) -> dict[str, UniverseSymbol]:
