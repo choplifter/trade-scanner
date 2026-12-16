@@ -1,8 +1,11 @@
 import asyncio
+import gzip
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+import orjson
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.alpaca.client import AlpacaClients
 from app.alpaca.universe import _looks_like_etf
@@ -56,6 +59,24 @@ def _bar_to_dict(bar) -> dict:
     }
 
 
+def _encode(payload: dict, compress: bool) -> bytes:
+    body = orjson.dumps(payload, option=orjson.OPT_SERIALIZE_NUMPY)
+    return gzip.compress(body, compresslevel=4) if compress else body
+
+
+async def _bars_response(request: Request, payload: dict) -> Response:
+    """The payload as JSON, compressed when the client takes it. Encoded here
+    and off the event loop rather than returned as a dict: these run to
+    megabytes, and FastAPI's own walk over every value took half a second
+    during which nothing else was answered."""
+    compress = "gzip" in request.headers.get("accept-encoding", "")
+    body = await asyncio.to_thread(_encode, payload, compress)
+    headers = {"Vary": "Accept-Encoding"}
+    if compress:
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/json", headers=headers)
+
+
 async def _already_fetched(bars: list) -> list:
     """Lets a bar list the caller already holds take part in the gather below
     without a second round trip."""
@@ -70,6 +91,7 @@ async def _compute_indicators(
     hourly_bars: list | None = None,
     chart_bars: list | None = None,
     state=None,
+    omit_studies: bool = False,
 ) -> list[dict]:
     """Reference lines and overlays for the chart.
 
@@ -114,7 +136,7 @@ async def _compute_indicators(
     # shares its loop with the scanner engine's poll tick -- run inline it
     # both stalls every concurrent request and queues behind none of its
     # own awaits.
-    return await asyncio.to_thread(run_indicators, ctx)
+    return await asyncio.to_thread(run_indicators, ctx, omit_studies)
 
 
 async def market_context(state, timeframe: str, window_bars: list) -> tuple[list, list]:
@@ -301,7 +323,16 @@ async def get_symbol_bars(
             "recent-sessions window."
         ),
     ),
-) -> dict:
+    part: Literal["all", "bars", "indicators"] = Query(
+        default="all",
+        description=(
+            "`bars` answers with the candles and VWAP alone, `indicators` with the "
+            "indicators alone (bars empty; on 1Min without the points of the ones the "
+            "chart computes itself). The chart asks for both at once, so the candles do "
+            "not wait for the indicators."
+        ),
+    ),
+):
     symbol = symbol.upper()
     clients = request.app.state.alpaca_clients
     if not clients.settings.has_credentials:
@@ -347,24 +378,32 @@ async def get_symbol_bars(
         rth = timeframe in RTH_SESSION_TIMEFRAMES
         bars, minute_bars = await asyncio.gather(
             get_rth_session_bars(clients, symbol, timeframe) if rth else get_historical_bars(clients, symbol, timeframe),
-            get_intraday_minute_bars(clients, symbol),
+            _already_fetched([]) if part == "bars" else get_intraday_minute_bars(clients, symbol),
         )
-        indicators = await _compute_indicators(
-            clients,
-            symbol,
-            minute_bars,
-            timeframe,
-            bars if timeframe == "1Hour" and not rth else None,
-            chart_bars=bars,
-            state=request.app.state,
+        indicators = (
+            []
+            if part == "bars"
+            else await _compute_indicators(
+                clients,
+                symbol,
+                minute_bars,
+                timeframe,
+                bars if timeframe == "1Hour" and not rth else None,
+                chart_bars=bars,
+                state=request.app.state,
+            )
         )
-        return {
-            "symbol": symbol,
-            "bars": [_bar_to_dict(b) for b in bars],
-            "vwap": [None] * len(bars),
-            "vwap_premarket": [None] * len(bars),
-            "indicators": indicators,
-        }
+        shown = [] if part == "indicators" else bars
+        return await _bars_response(
+            request,
+            {
+                "symbol": symbol,
+                "bars": [_bar_to_dict(b) for b in shown],
+                "vwap": [None] * len(shown),
+                "vwap_premarket": [None] * len(shown),
+                "indicators": indicators,
+            },
+        )
 
     start = None
     if around is not None:
@@ -381,6 +420,14 @@ async def get_symbol_bars(
     bars = await get_intraday_minute_bars(clients, symbol, start=start)
     if not bars:
         return {"symbol": symbol, "bars": [], "vwap": [], "vwap_premarket": [], "indicators": []}
+
+    if part == "indicators":
+        indicators = await _compute_indicators(
+            clients, symbol, bars, timeframe, state=request.app.state, omit_studies=True
+        )
+        return await _bars_response(
+            request, {"symbol": symbol, "bars": [], "vwap": [], "vwap_premarket": [], "indicators": indicators}
+        )
 
     # Replay bars through a fresh accumulator to build the VWAP series for
     # the chart backfill...
@@ -410,12 +457,19 @@ async def get_symbol_bars(
     live_state.cum_vol_premarket = vwap_state.cum_vol_premarket
     live_state.session_date = vwap_state.session_date
 
-    indicators = await _compute_indicators(clients, symbol, bars, timeframe, state=request.app.state)
+    indicators = (
+        []
+        if part == "bars"
+        else await _compute_indicators(clients, symbol, bars, timeframe, state=request.app.state)
+    )
 
-    return {
-        "symbol": symbol,
-        "bars": [_bar_to_dict(b) for b in bars],
-        "vwap": vwap_series,
-        "vwap_premarket": vwap_premarket_series,
-        "indicators": indicators,
-    }
+    return await _bars_response(
+        request,
+        {
+            "symbol": symbol,
+            "bars": [_bar_to_dict(b) for b in bars],
+            "vwap": vwap_series,
+            "vwap_premarket": vwap_premarket_series,
+            "indicators": indicators,
+        },
+    )

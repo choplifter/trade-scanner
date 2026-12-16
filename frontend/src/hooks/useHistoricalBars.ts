@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getSymbolBars } from "../api/http";
+import { failedIndicators } from "../utils/failedIndicators";
 import { parseOcc } from "../utils/occ";
 import type { Bar, IndicatorResult } from "../types/alpaca";
 import { useStrategySettingsNonce } from "./useStrategySettingsNonce";
@@ -52,16 +53,9 @@ export function useHistoricalBars(
     let cancelled = false;
     setState({ ...EMPTY_STATE, loading: true });
 
-    getSymbolBars(symbol, alpacaTimeframe)
+    getSymbolBars(symbol, alpacaTimeframe, undefined, "bars")
       .then((res) => {
-        if (!cancelled)
-          setState({
-            bars: res.bars,
-            vwap: res.vwap,
-            indicators: res.indicators,
-            error: null,
-            loading: false,
-          });
+        if (!cancelled) setState((s) => ({ ...s, bars: res.bars, vwap: res.vwap, loading: false }));
       })
       .catch((err: unknown) => {
         if (!cancelled) setState((s) => ({ ...s, error: String(err), loading: false }));
@@ -83,6 +77,23 @@ export function useHistoricalBars(
     return () => {
       cancelled = true;
       if (poll != null) window.clearInterval(poll);
+    };
+  }, [symbol, alpacaTimeframe]);
+
+  // The indicators on their own, after the effect above has emptied the
+  // state: the candles show without waiting for them.
+  useEffect(() => {
+    if (!symbol || !alpacaTimeframe || parseOcc(symbol)) return;
+    let cancelled = false;
+    getSymbolBars(symbol, alpacaTimeframe, undefined, "indicators")
+      .then((res) => {
+        if (!cancelled) setState((s) => ({ ...s, indicators: res.indicators }));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setState((s) => ({ ...s, indicators: [failedIndicators(err)] }));
+      });
+    return () => {
+      cancelled = true;
     };
   }, [symbol, alpacaTimeframe, settingsNonce]);
 

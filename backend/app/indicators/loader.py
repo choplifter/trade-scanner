@@ -104,7 +104,11 @@ def _load_module(path: Path) -> ModuleType:
     return module
 
 
-def run_indicators(ctx: IndicatorContext) -> list[dict]:
+def run_indicators(ctx: IndicatorContext, omit_studies: bool = False) -> list[dict]:
+    """`omit_studies` sends an indicator that is entirely a STUDY with its
+    names and formulas but no points, and does not compute them: the
+    intraday chart replaces every one with its own (see STUDY above), and
+    they were well over half of what a chart load sent."""
     results = []
     for path in sorted(_DIR.glob("*.py")):
         if path.name in _EXCLUDED:
@@ -116,10 +120,11 @@ def run_indicators(ctx: IndicatorContext) -> list[dict]:
                 max_timeframe
             ):
                 continue
+            study = getattr(module, "STUDY", None)
             result = {
                 "name": module.NAME,
                 "kind": module.KIND,
-                "series": module.compute(ctx),
+                "series": {name: [] for name in study} if omit_studies and study else module.compute(ctx),
                 "colors": getattr(module, "COLORS", {}),
                 "style": getattr(module, "STYLE", {}),
             }

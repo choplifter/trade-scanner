@@ -16,7 +16,7 @@ call is needed for one day back.
 """
 
 from app.market_data import session_marks
-from app.services.market_clock import ET, trading_hours_for
+from app.services.market_clock import trading_hours_for
 
 NAME = "Daily Range"
 KIND = "level"
@@ -63,24 +63,19 @@ def compute(ctx) -> dict:
     The measurement lives in app.market_data.session_marks so a strategy can
     aim at the same number this draws.
     """
-    df = ctx.minute_bars
-    if df.empty:
-        return _EMPTY
-
-    bars = [_Bar(row.timestamp, row.high, row.low, row.close) for row in df.itertuples()]
-    trading_days = {
-        day
-        for day in {b.timestamp.astimezone(ET).date() for b in bars}
-        if trading_hours_for(day) is not None
-    }
+    trading_days = [day for day in ctx.minute_dates if trading_hours_for(day) is not None]
     if not trading_days:
         return _EMPTY
-    current = max(trading_days)
-    high, low = session_marks.prior_session_range(bars, current)
-    if high is None:
-        return _EMPTY
-    return {
-        "High": high,
-        "Low": low,
-        "Close": session_marks.prior_session_close(bars, current),
-    }
+    current = trading_days[-1]
+    # One day at a time, newest first: session_marks would find the same day
+    # in the whole window, but only by reading every bar of it.
+    for day in reversed(trading_days[:-1]):
+        bars = [_Bar(row.timestamp, row.high, row.low, row.close) for row in ctx.minute_bars_on(day).itertuples()]
+        high, low = session_marks.prior_session_range(bars, current)
+        if high is not None:
+            return {
+                "High": high,
+                "Low": low,
+                "Close": session_marks.prior_session_close(bars, current),
+            }
+    return _EMPTY

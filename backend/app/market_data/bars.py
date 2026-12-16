@@ -81,6 +81,90 @@ MOMENTUM_BAR_MINUTES = 5
 MOMENTUM_BAR_TIMEFRAME = TimeFrame(MOMENTUM_BAR_MINUTES, TimeFrameUnit.Minute)
 
 
+# Fetches under way, so requests that arrive together share one. A chart
+# asks for its candles and its indicators at the same moment, and both need
+# the same bars; without this each would go to Alpaca for them. Keyed by the
+# running loop too: a task cannot be awaited from another one.
+_inflight: dict[tuple, asyncio.Task] = {}
+
+
+async def _shared_fetch(key: tuple, fetch) -> list:
+    key = (id(asyncio.get_running_loop()), *key)
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.ensure_future(fetch())
+        _inflight[key] = task
+
+        def _done(finished: asyncio.Task) -> None:
+            _inflight.pop(key, None)
+            if not finished.cancelled():
+                finished.exception()  # marks it retrieved if every waiter left
+
+        task.add_done_callback(_done)
+    # Shielded: one caller going away must not cancel the other's fetch.
+    return await asyncio.shield(task)
+
+
+@dataclass
+class _MinuteEntry:
+    start: datetime
+    full_at: float  # when the whole window was last fetched
+    fetched_at: float  # when its newest bars were
+    bars: list
+
+
+# The chart's default minute window, per (symbol, feed). Ten sessions of a
+# liquid name are over 10,000 bars in several pages, and all but the last
+# few minutes are the same on every load.
+_minute_cache: dict[tuple, _MinuteEntry] = {}
+# Full Bar objects, ten sessions of them: a couple of dozen megabytes for a
+# name that trades all night, so only the charts being switched between.
+_MINUTE_MAX_ENTRIES = 12
+# Within this the cached window is handed out as it is.
+_MINUTE_FRESH_SECONDS = 2.0
+# Re-read behind the newest bar held: that bar may have been fetched while
+# its minute was still running, and late prints revise the ones before it.
+_MINUTE_OVERLAP = timedelta(minutes=15)
+# Corrections older than the overlap are picked up by a full re-read.
+_MINUTE_FULL_REFRESH_SECONDS = 1800.0
+
+
+async def _fetch_minute_bars(clients: AlpacaClients, symbol: str, start: datetime) -> list:
+    request = StockBarsRequest(
+        symbol_or_symbols=symbol,
+        timeframe=TimeFrame.Minute,
+        start=start,
+        feed=clients.feed,
+        adjustment=Adjustment.RAW,
+    )
+    bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
+    return bar_set.data.get(symbol, [])
+
+
+async def _cached_minute_window(clients: AlpacaClients, symbol: str) -> list:
+    key = (symbol, clients.feed)
+    start = intraday_chart_lookback_start_utc()
+    entry = _minute_cache.get(key)
+    now = time.monotonic()
+    if entry is not None and entry.start == start and entry.bars and now - entry.full_at < _MINUTE_FULL_REFRESH_SECONDS:
+        if now - entry.fetched_at < _MINUTE_FRESH_SECONDS:
+            return entry.bars
+        since = max(start, entry.bars[-1].timestamp - _MINUTE_OVERLAP)
+        newest = await _fetch_minute_bars(clients, symbol, since)
+        # A new list, never an edit of the old one: an earlier caller may
+        # still be reading it.
+        bars = [b for b in entry.bars if b.timestamp < since] + newest if newest else entry.bars
+        _minute_cache[key] = _MinuteEntry(start, entry.full_at, time.monotonic(), bars)
+        return bars
+
+    bars = await _fetch_minute_bars(clients, symbol, start)
+    if key not in _minute_cache and len(_minute_cache) >= _MINUTE_MAX_ENTRIES:
+        del _minute_cache[min(_minute_cache, key=lambda k: _minute_cache[k].fetched_at)]
+    fetched = time.monotonic()
+    _minute_cache[key] = _MinuteEntry(start, fetched, fetched, bars)
+    return bars
+
+
 async def get_intraday_minute_bars(clients: AlpacaClients, symbol: str, start: datetime | None = None) -> list:
     """Minute bars for the last few trading sessions (premarket open through
     now) by default, used both to render chart history on widget-open and
@@ -89,16 +173,15 @@ async def get_intraday_minute_bars(clients: AlpacaClients, symbol: str, start: d
     to a specific historical session instead (see routers/symbols.py's
     `around` query param, used when a Dash backtest pick's chart needs to
     show a moment further back than the default window covers).
+
+    The default window is cached: a repeat load fetches only the newest
+    bars. The list returned is shared -- read it, do not change it.
     """
-    request = StockBarsRequest(
-        symbol_or_symbols=symbol,
-        timeframe=TimeFrame.Minute,
-        start=start or intraday_chart_lookback_start_utc(),
-        feed=clients.feed,
-        adjustment=Adjustment.RAW,
+    if start is not None:
+        return await _fetch_minute_bars(clients, symbol, start)
+    return await _shared_fetch(
+        ("1Min", symbol, clients.feed), lambda: _cached_minute_window(clients, symbol)
     )
-    bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
-    return bar_set.data.get(symbol, [])
 
 
 async def get_option_minute_bars(clients: AlpacaClients, symbol: str, start: datetime | None = None) -> list:
@@ -190,7 +273,12 @@ async def get_historical_bars(clients: AlpacaClients, symbol: str, timeframe_key
     cached = _historical_cache_get(symbol, timeframe_key)
     if cached is not None:
         return cached
+    return await _shared_fetch(
+        (timeframe_key, symbol), lambda: _fetch_historical_bars(clients, symbol, timeframe_key)
+    )
 
+
+async def _fetch_historical_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
     alpaca_timeframe, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
     request = StockBarsRequest(
         symbol_or_symbols=symbol,
@@ -403,7 +491,14 @@ async def get_rth_session_bars(clients: AlpacaClients, symbol: str, timeframe_ke
     cached = _historical_cache_get(symbol, cache_key)
     if cached is not None:
         return cached
+    return await _shared_fetch(
+        (cache_key, symbol), lambda: _fetch_rth_session_bars(clients, symbol, timeframe_key, cache_key)
+    )
 
+
+async def _fetch_rth_session_bars(
+    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str
+) -> list:
     _, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
     start = datetime.now(timezone.utc) - lookback
     request = StockBarsRequest(

@@ -9,9 +9,12 @@ This module itself is excluded from the indicator loader's directory scan
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from functools import cached_property
 
 import pandas as pd
+
+from app.services.market_clock import ET
 
 
 # Chart timeframes, finest to coarsest. The ordering is what lets an
@@ -83,6 +86,22 @@ class IndicatorContext:
     def __post_init__(self) -> None:
         if self.chart_bars is None:
             self.chart_bars = self.minute_bars
+
+    @cached_property
+    def _minute_days(self) -> pd.Series:
+        stamps = pd.to_datetime(self.minute_bars["timestamp"], utc=True)
+        return stamps.dt.tz_convert(ET).dt.date
+
+    @cached_property
+    def minute_dates(self) -> list[date]:
+        """The ET dates the minute bars cover, oldest first."""
+        return [] if self.minute_bars.empty else sorted(self._minute_days.unique())
+
+    def minute_bars_on(self, day: date) -> pd.DataFrame:
+        """The minute bars of one ET date. For the indicators that measure a
+        single session: walking all ten sessions bar by bar in Python to
+        find one was most of what a chart load spent computing."""
+        return self.minute_bars[self._minute_days == day]
 
 
 _COLUMNS = ["timestamp", "open", "high", "low", "close", "volume", "vwap"]

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { getSymbolBars } from "../api/http";
 import { chartSocket } from "../api/ws";
 import type { Bar, ChartQuoteMessage, IndicatorResult } from "../types/alpaca";
+import { failedIndicators } from "../utils/failedIndicators";
 import { parseOcc } from "../utils/occ";
 import { useStrategySettingsNonce } from "./useStrategySettingsNonce";
 
@@ -15,8 +16,9 @@ export interface ChartFeedState {
    * accumulator per symbol serves viewers on either anchor only if both
    * travel together and the choice is made client-side. */
   vwapPremarket: (number | null)[];
-  /** From the initial REST fetch only -- not refreshed per live WS tick,
-   * since these (premarket/weekly/monthly range) don't change bar to bar. */
+  /** From a REST fetch of their own, landing shortly after the bars -- not
+   * refreshed per live WS tick, since these (premarket/weekly/monthly range)
+   * don't change bar to bar. */
   indicators: IndicatorResult[];
   /** The newest bid/ask, option contracts only (from the option stream). */
   quote: ChartQuoteMessage | null;
@@ -42,16 +44,18 @@ const EMPTY_STATE: ChartFeedState = {
  * as it arrives over the socket -- so `bars`/`vwap` always hold the full,
  * ordered 1-minute sequence for the session, which is what timeframe
  * aggregation (see aggregateBars) needs as its input.
+ *
+ * `withIndicators` is false on a chart of hours or longer: it draws that
+ * timeframe's own indicators (useHistoricalBars) and takes only the last
+ * price from here, so computing the minute ones would be for nothing.
  */
-export function useChartFeed(symbol: string | null): ChartFeedState {
+export function useChartFeed(symbol: string | null, withIndicators = true): ChartFeedState {
   const [state, setState] = useState<ChartFeedState>(EMPTY_STATE);
   // Read by the premium chart's refresh poll without being a dependency.
   const stateRef = useRef(state);
   stateRef.current = state;
   // Signal settings (opening-range length, strategy switches) shape the
-  // indicators the REST fetch returns; a change re-runs the whole effect.
-  // The brief ws re-subscribe that rides along is harmless -- the next tick
-  // repopulates it.
+  // indicators; a change fetches those again and leaves the candles alone.
   const settingsNonce = useStrategySettingsNonce();
 
   useEffect(() => {
@@ -63,7 +67,7 @@ export function useChartFeed(symbol: string | null): ChartFeedState {
     let cancelled = false;
     setState({ ...EMPTY_STATE, loading: true });
 
-    getSymbolBars(symbol)
+    getSymbolBars(symbol, "1Min", undefined, "bars")
       .then((res) => {
         if (!cancelled) {
           setState((s) => ({
@@ -71,7 +75,6 @@ export function useChartFeed(symbol: string | null): ChartFeedState {
             bars: res.bars,
             vwap: res.vwap,
             vwapPremarket: res.vwap_premarket ?? [],
-            indicators: res.indicators,
             loading: false,
           }));
         }
@@ -212,7 +215,24 @@ export function useChartFeed(symbol: string | null): ChartFeedState {
       if (poll != null) window.clearInterval(poll);
       unsubscribe();
     };
-  }, [symbol, settingsNonce]);
+  }, [symbol]);
+
+  // After the effect above on purpose: on a symbol change that one empties
+  // the state first. A contract has no indicators to ask for.
+  useEffect(() => {
+    if (!symbol || !withIndicators || parseOcc(symbol)) return;
+    let cancelled = false;
+    getSymbolBars(symbol, "1Min", undefined, "indicators")
+      .then((res) => {
+        if (!cancelled) setState((s) => ({ ...s, indicators: res.indicators }));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setState((s) => ({ ...s, indicators: [failedIndicators(err)] }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [symbol, withIndicators, settingsNonce]);
 
   return state;
 }

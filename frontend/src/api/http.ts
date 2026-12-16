@@ -142,8 +142,19 @@ export function getRecentNewsFeed(
   );
 }
 
-export function getSymbolBars(symbol: string, timeframe = "1Min", since?: number): Promise<SymbolBarsResponse> {
-  const query = `timeframe=${encodeURIComponent(timeframe)}${since != null ? `&since=${Math.floor(since)}` : ""}`;
+/** `part`: "bars" answers with the candles alone, "indicators" with the
+ * indicators alone. A chart asks for both at once, so its candles show
+ * without waiting for the indicators to be computed. */
+export function getSymbolBars(
+  symbol: string,
+  timeframe = "1Min",
+  since?: number,
+  part: "all" | "bars" | "indicators" = "all",
+): Promise<SymbolBarsResponse> {
+  const query =
+    `timeframe=${encodeURIComponent(timeframe)}` +
+    (since != null ? `&since=${Math.floor(since)}` : "") +
+    (part !== "all" ? `&part=${part}` : "");
   return getJson<SymbolBarsResponse>(`/symbols/${symbol}/bars?${query}`);
 }
 

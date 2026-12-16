@@ -46,7 +46,9 @@ def compute(ctx) -> dict:
     if df.empty:
         return _EMPTY
 
-    bars = [_Bar(row.timestamp, row.high, row.low) for row in df.itertuples()]
+    # Only the latest date's bars: the measurement reads no others.
+    latest = ctx.minute_bars_on(ctx.minute_dates[-1])
+    bars = [_Bar(row.timestamp, row.high, row.low) for row in latest.itertuples()]
     session_date = session_marks.latest_session_date(bars)
     if session_date is None:
         return _EMPTY

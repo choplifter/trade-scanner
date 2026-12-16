@@ -417,7 +417,7 @@ export function ChartWidget({
   const replaySession = useReplaySession();
   const isReplaySymbol = !!symbol && !!replaySession;
   const usingReplayBars = isReplaySymbol && option.kind === "intraday";
-  const intraday = useChartFeed(usingReplayBars ? null : symbol);
+  const intraday = useChartFeed(usingReplayBars ? null : symbol, option.kind === "intraday");
   const historical = useHistoricalBars(
     symbol,
     option.kind === "historical" && !(contract && replaySession) ? (option.alpacaTimeframe ?? null) : null,
