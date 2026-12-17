@@ -16,6 +16,7 @@ import type {
 } from "../types/screener";
 import type { SymbolInfoResponse } from "../types/symbolInfo";
 import type { SymbolSuggestion, WatchlistQuotes } from "../types/watchlist";
+import { afterCandles, asCandles, once } from "../utils/candlesFirst";
 import { tradingPath } from "./tradingMode";
 import type {
   AccountResponse,
@@ -155,7 +156,10 @@ export function getSymbolBars(
     `timeframe=${encodeURIComponent(timeframe)}` +
     (since != null ? `&since=${Math.floor(since)}` : "") +
     (part !== "all" ? `&part=${part}` : "");
-  return getJson<SymbolBarsResponse>(`/symbols/${symbol}/bars?${query}`);
+  const path = `/symbols/${symbol}/bars?${query}`;
+  const send = () => getJson<SymbolBarsResponse>(path);
+  if (part === "bars") return once(path, () => asCandles(send()));
+  return part === "indicators" ? once(path, () => afterCandles(send)) : send();
 }
 
 export function getSymbolInfo(symbol: string): Promise<SymbolInfoResponse> {
@@ -219,7 +223,8 @@ export function getMarketConditions(): Promise<MarketConditionsResponse> {
  * that symbol alone -- computed there and then if it is not cached, which
  * on a cold symbol takes seconds rather than milliseconds. */
 export function getGex(symbol?: string | null): Promise<GexResponse> {
-  return getJson<GexResponse>(symbol ? `/meta/gex?symbol=${encodeURIComponent(symbol)}` : "/meta/gex");
+  const path = symbol ? `/meta/gex?symbol=${encodeURIComponent(symbol)}` : "/meta/gex";
+  return once(path, () => afterCandles(() => getJson<GexResponse>(path)));
 }
 
 export function getGexPlan(symbol?: string | null): Promise<GexPlanResponse> {

@@ -7,6 +7,7 @@
  */
 
 import { API_BASE, OrderRejectedError, checkUnauthorized, extractErrorMessage, getJson } from "./http";
+import { afterCandles, once } from "../utils/candlesFirst";
 import { tradingPath } from "./tradingMode";
 import type {
   ClosedSpreadsResponse,
@@ -274,9 +275,8 @@ export function optionEvents(underlying: string, atmIv: number | null, dte: numb
  * chart's delta lines, backend app/options/delta_levels.py. Market data
  * only, so not routed through tradingPath (same as optionEvents). */
 export function deltaLevels(underlying: string, delta: number): Promise<DeltaLevelsResponse> {
-  return getJson<DeltaLevelsResponse>(
-    `/trading/options/delta-levels/${encodeURIComponent(underlying)}?delta=${encodeURIComponent(String(delta))}`,
-  );
+  const path = `/trading/options/delta-levels/${encodeURIComponent(underlying)}?delta=${encodeURIComponent(String(delta))}`;
+  return once(path, () => afterCandles(() => getJson<DeltaLevelsResponse>(path)));
 }
 
 /** Whether the predictions came true -- backend app/options/track_record.py.

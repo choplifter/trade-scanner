@@ -15,7 +15,7 @@ import { layoutKey } from "../../utils/deviceClass";
 import { ChartCopyPanel } from "./ChartCopyPanel";
 import { DockTab } from "./DockTab";
 import { buildDefaultLayout, clearActiveProfile, publishClosedIds, registerDockApi } from "./dockLayouts";
-import { DOCK_WIDGET_IDS, DockContext, type DockWidgetId, type PanelParams } from "./dockShared";
+import { DOCK_WIDGET_IDS, DockContext, DockPanelApiContext, type DockWidgetId, type PanelParams } from "./dockShared";
 import { useEffectiveDark } from "../../hooks/useSettings";
 
 type DockviewApi = DockviewReadyEvent["api"];
@@ -44,7 +44,9 @@ function WidgetPanel(props: IDockviewPanelProps<PanelParams>) {
   if (copy && widgetId === "chart") {
     return <ChartCopyPanel api={props.api} initialSymbol={symbol ?? null} />;
   }
-  return <>{dock?.widgets[widgetId] ?? null}</>;
+  return (
+    <DockPanelApiContext.Provider value={props.api}>{dock?.widgets[widgetId] ?? null}</DockPanelApiContext.Provider>
+  );
 }
 
 // Stable reference (module scope, not recreated per render) -- components

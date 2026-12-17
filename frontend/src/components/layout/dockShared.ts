@@ -1,7 +1,7 @@
 import { createContext } from "react";
 import type { ReactNode } from "react";
 
-import type { DockviewApi } from "dockview-react";
+import type { DockviewApi, DockviewPanelApi } from "dockview-react";
 
 import { WIDGET_IDS, type WidgetId } from "../../hooks/useDashboardLayout";
 
@@ -19,7 +19,13 @@ export type DockOnlyWidgetId =
   | "analysis_1"
   | "analysis_2"
   | "analysis_3"
-  | "strat_mtf";
+  | "strat_mtf"
+  | "market_1"
+  | "market_2"
+  | "market_3"
+  | "market_4"
+  | "market_5"
+  | "market_6";
 
 export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "options_risk",
@@ -33,6 +39,13 @@ export const DOCK_ONLY_WIDGET_IDS: readonly DockOnlyWidgetId[] = [
   "analysis_3",
   // The Strat on every timeframe (components/chart/StratMtfPanel.tsx).
   "strat_mtf",
+  // The Market screen's six charts (components/chart/MarketChart.tsx).
+  "market_1",
+  "market_2",
+  "market_3",
+  "market_4",
+  "market_5",
+  "market_6",
 ];
 
 export type DockWidgetId = WidgetId | DockOnlyWidgetId;
@@ -73,6 +86,12 @@ export const WIDGET_TITLES: Record<DockWidgetId, string> = {
   analysis_2: "Analysis · middle TF",
   analysis_3: "Analysis · lower TF",
   strat_mtf: "Strat MTF",
+  market_1: "Market chart 1",
+  market_2: "Market chart 2",
+  market_3: "Market chart 3",
+  market_4: "Market chart 4",
+  market_5: "Market chart 5",
+  market_6: "Market chart 6",
 };
 
 export interface DockContextValue {
@@ -92,6 +111,10 @@ export interface DockContextValue {
  * content component reads the *current* record from context -- ordinary
  * React re-rendering, same as every other consumer of `widgets`. */
 export const DockContext = createContext<DockContextValue | null>(null);
+
+/** The dock panel a widget sits in, for one that names its own tab. Null
+ * outside the dock. */
+export const DockPanelApiContext = createContext<DockviewPanelApi | null>(null);
 
 /** The smallest free `${widgetId}#${n}` (n from 2). */
 export function nextCopyId(api: DockviewApi, widgetId: DockWidgetId): string {

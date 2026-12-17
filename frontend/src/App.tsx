@@ -9,6 +9,7 @@ import { AlarmsOverlay } from "./components/alarms/AlarmsOverlay";
 import { AlarmsToggle } from "./components/alarms/AlarmsToggle";
 import { LoginPage } from "./components/auth/LoginPage";
 import { AnalysisChart } from "./components/chart/AnalysisChart";
+import { MarketChart } from "./components/chart/MarketChart";
 import { ChartWidget } from "./components/chart/ChartWidget";
 import { StratMtfPanel } from "./components/chart/StratMtfPanel";
 import { SymbolInfoWidget } from "./components/chart/SymbolInfoWidget";
@@ -270,6 +271,12 @@ function AppShell({ user, onLogout }: AppShellProps) {
       analysis_2: <AnalysisChart key="analysis_2" slot={1} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
       analysis_3: <AnalysisChart key="analysis_3" slot={2} symbol={selectedSymbol} onSelectSymbol={selectSymbol} />,
       strat_mtf: <StratMtfPanel key="strat_mtf" symbol={selectedSymbol} />,
+      market_1: <MarketChart key="market_1" slot={0} />,
+      market_2: <MarketChart key="market_2" slot={1} />,
+      market_3: <MarketChart key="market_3" slot={2} />,
+      market_4: <MarketChart key="market_4" slot={3} />,
+      market_5: <MarketChart key="market_5" slot={4} />,
+      market_6: <MarketChart key="market_6" slot={5} />,
     }),
     [widgets, underlying, selectedSymbol, selectSymbol, tradingMode.mode],
   );

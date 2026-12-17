@@ -39,6 +39,8 @@ export const SYNCED_PREF_KEYS = [
   "chart:drawings",
   // The analysis screen's three timeframes (components/chart/AnalysisChart.tsx).
   "chart:analysisTimeframes",
+  // The Market screen's six symbols and timeframes (utils/marketCharts.ts).
+  "chart:marketCharts",
   // Whether the crosshair follows across charts of a symbol (utils/crosshairSync.ts).
   "chart:crosshairSync",
   // The Strat on the charts (utils/stratSwitch.ts): per chart, and the old

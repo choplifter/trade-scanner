@@ -6,7 +6,7 @@ import { getStored, setStored, subscribeRemote } from "../api/prefs";
  * Whether a chart shows the Strat (utils/strat.ts) -- per chart, so the
  * daily can carry it while the 5m stays plain. Keyed by a chart's own id:
  * "chart" for the main chart, "analysis_1".."analysis_3" for the analysis
- * screen's, a copy's dock panel id ("chart#2") for a pinned copy. One
+ * screen's, "market_1".."market_6" for the Market screen's, a copy's dock panel id ("chart#2") for a pinned copy. One
  * synced pref holds them all.
  *
  * A chart never switched on its own follows the old single switch

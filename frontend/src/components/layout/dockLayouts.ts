@@ -128,6 +128,37 @@ function buildAnalysis(api: DockviewApi) {
   addWidgetPanel(api, "analysis_3", { referencePanel: "analysis_2", direction: "right" }, { width: share(api, "width", 0.28) });
 }
 
+/** The market at a glance: six charts of their own symbols, three across
+ * and two down -- two across and three down on an iPad, where a third of
+ * the width is too narrow for a chart. */
+function buildMarket(api: DockviewApi) {
+  const columns: DockWidgetId[][] =
+    DEVICE_CLASS === "tablet"
+      ? [
+          ["market_1", "market_3", "market_5"],
+          ["market_2", "market_4", "market_6"],
+        ]
+      : [
+          ["market_1", "market_4"],
+          ["market_2", "market_5"],
+          ["market_3", "market_6"],
+        ];
+  columns.forEach(([top], c) => {
+    if (c === 0) addWidgetPanel(api, top);
+    else {
+      // What is left of the width once the columns before it have theirs.
+      const width = share(api, "width", (columns.length - c) / columns.length);
+      addWidgetPanel(api, top, { referencePanel: columns[c - 1][0], direction: "right" }, { width });
+    }
+  });
+  for (const column of columns) {
+    column.slice(1).forEach((id, i) => {
+      const height = share(api, "height", (column.length - 1 - i) / column.length);
+      addWidgetPanel(api, id, { referencePanel: column[i], direction: "below" }, { height });
+    });
+  }
+}
+
 export interface BuiltInProfile {
   name: string;
   title: string;
@@ -155,6 +186,11 @@ export const BUILT_IN_PROFILES: readonly BuiltInProfile[] = [
     name: "Analysis",
     title: "The symbol on three timeframes side by side; a line drawn on one shows on all three",
     build: buildAnalysis,
+  },
+  {
+    name: "Market",
+    title: "Six symbols on 15m at once: SPY, QQQ, IWM, NVDA, AAPL, MSFT -- type or drop another into any of them",
+    build: buildMarket,
   },
 ];
 
