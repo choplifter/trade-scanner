@@ -10,7 +10,7 @@ import {
 } from "../../utils/structureSettings";
 import { Modal } from "../common/Modal";
 
-type Toggle = Exclude<keyof StructureSettings, "swingLength">;
+type Toggle = Exclude<keyof StructureSettings, "swingLength" | "extendedHours">;
 
 const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
   { key: "swing", label: "Swing structure", hint: "Solid lines: BOS and CHoCH of the large swings, by the swing length below." },
@@ -24,6 +24,12 @@ const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
     key: "gaps",
     label: "Fair value gaps",
     hint: "Where a large candle left prices untraded between its neighbours, green up and amber down, until price trades through it. The newest five.",
+  },
+  { key: "equals", label: "Equal highs / lows", hint: "EQH / EQL, dotted: two small swing points in a row at about the same price." },
+  {
+    key: "extremes",
+    label: "Strong / weak high, low",
+    hint: "The highest high and lowest low since the last large swings, to the right edge. In a downtrend the high is the strong one and the low the weak one, in an uptrend the other way round.",
   },
   { key: "swingPoints", label: "Swing points", hint: "HH, HL, LH and LL at the large swings. Known only once the swing length in candles has passed." },
 ];
@@ -72,7 +78,18 @@ export function StructureSettingsDialog({ open, onClose }: { open: boolean; onCl
             }}
           />
         </label>
-        <p className="strat-settings-note">For every chart. Intraday charts count the regular session only.</p>
+        <label
+          className="strat-settings-row"
+          title="Up to 1h: count premarket and after-hours candles too, as TradingView does with extended hours shown. A 1h chart with the structure on then shows those candles as well, unless it also shows the Strat, which needs the regular session. Off: regular session only. 4h always is."
+        >
+          <span>Extended hours</span>
+          <input
+            type="checkbox"
+            checked={settings.extendedHours}
+            onChange={(e) => setStructureSettings({ ...settings, extendedHours: e.target.checked })}
+          />
+        </label>
+        <p className="strat-settings-note">For every chart that shows the structure.</p>
         <div className="strat-settings-actions">
           <button type="button" className="row-action" onClick={() => setStructureSettings(DEFAULT_STRUCTURE_SETTINGS)}>
             Defaults

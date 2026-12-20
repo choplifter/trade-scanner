@@ -39,6 +39,8 @@ const EMPTY_STATE: HistoricalBarsState = {
 export function useHistoricalBars(
   symbol: string | null,
   alpacaTimeframe: string | null,
+  /** 1Hour: candles of the extended day too (see getSymbolBars). */
+  extended = false,
 ): HistoricalBarsState {
   const [state, setState] = useState<HistoricalBarsState>(EMPTY_STATE);
   // Same contract as useChartFeed: signal settings shape the indicator set.
@@ -53,7 +55,7 @@ export function useHistoricalBars(
     let cancelled = false;
     setState({ ...EMPTY_STATE, loading: true });
 
-    getSymbolBars(symbol, alpacaTimeframe, undefined, "bars")
+    getSymbolBars(symbol, alpacaTimeframe, undefined, "bars", extended)
       .then((res) => {
         if (!cancelled) setState((s) => ({ ...s, bars: res.bars, vwap: res.vwap, loading: false }));
       })
@@ -78,14 +80,14 @@ export function useHistoricalBars(
       cancelled = true;
       if (poll != null) window.clearInterval(poll);
     };
-  }, [symbol, alpacaTimeframe]);
+  }, [symbol, alpacaTimeframe, extended]);
 
   // The indicators on their own, after the effect above has emptied the
   // state: the candles show without waiting for them.
   useEffect(() => {
     if (!symbol || !alpacaTimeframe || parseOcc(symbol)) return;
     let cancelled = false;
-    getSymbolBars(symbol, alpacaTimeframe, undefined, "indicators")
+    getSymbolBars(symbol, alpacaTimeframe, undefined, "indicators", extended)
       .then((res) => {
         if (!cancelled) setState((s) => ({ ...s, indicators: res.indicators }));
       })
@@ -95,7 +97,7 @@ export function useHistoricalBars(
     return () => {
       cancelled = true;
     };
-  }, [symbol, alpacaTimeframe, settingsNonce]);
+  }, [symbol, alpacaTimeframe, settingsNonce, extended]);
 
   return state;
 }

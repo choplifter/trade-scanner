@@ -423,9 +423,14 @@ export function ChartWidget({
   const isReplaySymbol = !!symbol && !!replaySession;
   const usingReplayBars = isReplaySymbol && option.kind === "intraday";
   const intraday = useChartFeed(usingReplayBars ? null : symbol, option.kind === "intraday");
+  // The structure as TradingView draws it with extended hours shown needs an
+  // hourly chart's premarket candles too; the Strat needs them gone.
+  const extendedHourly =
+    option.key === "1h" && marketStructure && structureSettings.extendedHours && !strat && !contract;
   const historical = useHistoricalBars(
     symbol,
     option.kind === "historical" && !(contract && replaySession) ? (option.alpacaTimeframe ?? null) : null,
+    extendedHourly,
   );
   const replay = useReplayBars(usingReplayBars ? symbol : null, replaySession?.as_of ?? null);
   const replayIndicators = useReplayIndicators(usingReplayBars && !contract ? symbol : null, replaySession?.as_of ?? null);
@@ -1123,7 +1128,7 @@ export function ChartWidget({
                 <div className="levels-menu-row">
                   <label
                     className="levels-menu-item"
-                    title="Market structure on this chart, by the rules of Smart Money Concepts [LuxAlgo]: a close through the last swing high or low with the trend (BOS) or against it (CHoCH), solid for the large swings and dashed for the small ones, with the order blocks and fair value gaps not yet traded through. Intraday: regular session only. On a candle still forming a break can vanish again until it closes."
+                    title="Market structure on this chart, by the rules of Smart Money Concepts [LuxAlgo]: a close through the last swing high or low with the trend (BOS) or against it (CHoCH), solid for the large swings and dashed for the small ones, with the order blocks and fair value gaps not yet traded through, equal highs and lows, and the strong and weak high and low. On a candle still forming a break can vanish again until it closes."
                   >
                     <input
                       type="checkbox"
@@ -1136,7 +1141,7 @@ export function ChartWidget({
                   <button
                     type="button"
                     className="levels-menu-gear"
-                    title="Market structure settings: swing and internal, order blocks, fair value gaps, swing length"
+                    title="Market structure settings: swing and internal, order blocks, fair value gaps, equal highs / lows, extended hours, swing length"
                     aria-label="Market structure settings"
                     onClick={() => {
                       setLevelsMenuOpen(false);
@@ -1290,7 +1295,7 @@ export function ChartWidget({
             autoScroll={autoScroll}
             // Session tinting only where a bar sits inside one session --
             // on daily and coarser charts the distinction does not exist.
-            shadeSessions={option.kind === "intraday" && appSettings.sessionShading}
+            shadeSessions={(option.kind === "intraday" || extendedHourly) && appSettings.sessionShading}
             palette={palette}
             hollowCandles={hollow}
             dark={dark}

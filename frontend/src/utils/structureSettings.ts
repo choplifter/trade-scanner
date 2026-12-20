@@ -11,6 +11,11 @@ export interface StructureSettings {
   internal: boolean;
   blocks: boolean;
   gaps: boolean;
+  /** EQH / EQL, and the strong / weak high and low. */
+  equals: boolean;
+  extremes: boolean;
+  /** Count premarket and after-hours candles on an intraday chart. */
+  extendedHours: boolean;
   /** HH / HL / LH / LL at the swing points. */
   swingPoints: boolean;
   swingLength: number;
@@ -24,6 +29,9 @@ export const DEFAULT_STRUCTURE_SETTINGS: StructureSettings = {
   internal: true,
   blocks: true,
   gaps: true,
+  equals: true,
+  extremes: true,
+  extendedHours: true,
   swingPoints: false,
   swingLength: SWING_LENGTH,
 };
@@ -36,7 +44,7 @@ export function parseStructureSettings(raw: string | null): StructureSettings {
   try {
     const parsed = raw ? (JSON.parse(raw) as Partial<StructureSettings> | null) : null;
     if (!parsed || typeof parsed !== "object") return out;
-    for (const key of ["swing", "internal", "blocks", "gaps", "swingPoints"] as const) {
+    for (const key of ["swing", "internal", "blocks", "gaps", "equals", "extremes", "extendedHours", "swingPoints"] as const) {
       const value = parsed[key];
       if (typeof value === "boolean") out[key] = value;
     }

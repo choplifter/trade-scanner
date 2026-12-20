@@ -166,7 +166,7 @@ interface CandleChartProps {
   /** How the Strat is drawn (utils/stratSettings.ts). */
   stratSettings?: StratSettings;
   /** BOS, CHoCH, order blocks and fair value gaps (utils/structure.ts);
-   * over the same candles as the Strat. */
+   * intraday with or without extended hours, by its settings. */
   marketStructure?: boolean;
   structureSettings?: StructureSettings;
   /** Volume columns shaded by relative volume, and the RVOL readout. */
@@ -1392,7 +1392,14 @@ export function CandleChart({
       marketStructure
         ? structureOver(
             bars,
-            stratRthOnly ? (i) => sessionKind(toUnixSeconds(bars[i].t)) === "regular" : undefined,
+            // Intraday, the overnight session never counts (20:00-04:00).
+            stratRthOnly
+              ? (i) => {
+                  const at = toUnixSeconds(bars[i].t);
+                  if (!structureSettings.extendedHours) return sessionKind(at) === "regular";
+                  return etMinutes(at) >= 4 * 60 && etMinutes(at) < 20 * 60;
+                }
+              : undefined,
             structureSettings.swingLength,
           )
         : null,

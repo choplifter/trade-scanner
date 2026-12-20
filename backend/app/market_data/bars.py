@@ -483,6 +483,12 @@ def bucket_regular_session(
     return out
 
 
+def extended_day_only(bars: list) -> list:
+    """Bars from 04:00 to 20:00 ET, the day TradingView's extended-hours
+    chart shows; the overnight session's are dropped."""
+    return [b for b in bars if 4 <= b.timestamp.astimezone(ET).hour < 20]
+
+
 async def get_rth_session_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
     """1Hour/4Hour candles of the regular session, opening at the bell (see
     RTH_SESSION_TIMEFRAMES), over the same lookback and cache as

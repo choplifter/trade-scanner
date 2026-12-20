@@ -145,17 +145,20 @@ export function getRecentNewsFeed(
 
 /** `part`: "bars" answers with the candles alone, "indicators" with the
  * indicators alone. A chart asks for both at once, so its candles show
- * without waiting for the indicators to be computed. */
+ * without waiting for the indicators to be computed. `extended`: 1Hour
+ * candles of the whole 04:00-20:00 day rather than the regular session. */
 export function getSymbolBars(
   symbol: string,
   timeframe = "1Min",
   since?: number,
   part: "all" | "bars" | "indicators" = "all",
+  extended = false,
 ): Promise<SymbolBarsResponse> {
   const query =
     `timeframe=${encodeURIComponent(timeframe)}` +
     (since != null ? `&since=${Math.floor(since)}` : "") +
-    (part !== "all" ? `&part=${part}` : "");
+    (part !== "all" ? `&part=${part}` : "") +
+    (extended ? "&extended=true" : "");
   const path = `/symbols/${symbol}/bars?${query}`;
   const send = () => getJson<SymbolBarsResponse>(path);
   if (part === "bars") return once(path, () => asCandles(send()));

@@ -29,6 +29,8 @@ def test_agrees_with_the_chart():
     opens, highs, lows, closes = zip(*fixture["bars"])
     found = _as_the_chart(structure(opens, highs, lows, closes, fixture["swingLength"], fixture["internalLength"]))
     expected = fixture["expected"]
+    for drawn_only in ("equals", "extremes"):
+        expected.pop(drawn_only)
     for swing in expected["swings"]:
         swing.pop("name")
     assert found == expected

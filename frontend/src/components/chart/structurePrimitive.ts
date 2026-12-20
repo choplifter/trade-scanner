@@ -30,8 +30,10 @@ interface Line {
   x1: number;
   x2: number;
   y: number;
+  /** Where it ends, if not level. */
+  y2?: number;
   color: string;
-  dashed: boolean;
+  dash: number[];
 }
 
 interface Box {
@@ -53,7 +55,8 @@ export function standing<T extends OrderBlock | FairValueGap>(zones: T[]): T[] {
  * line from the swing point to the candle that closed through it, solid
  * for the swing structure and dashed for the internal one, named BOS or
  * CHoCH; the standing order blocks and fair value gaps as boxes running to
- * the right edge.
+ * the right edge; equal highs and lows dotted, the strong and weak high and
+ * low as lines to the right edge.
  */
 export class StructurePrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
@@ -132,7 +135,7 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
       const [x1, x2, level] = [x(b.from), x(b.index), y(b.level)];
       if (x1 === null || x2 === null || level === null) continue;
       const color = b.up ? LUX_TEAL : LUX_RED;
-      this.lines.push({ x1, x2, y: level, color, dashed: b.internal });
+      this.lines.push({ x1, x2, y: level, color, dash: b.internal ? [4, 3] : [] });
       labels.push({
         x: (x1 + x2) / 2,
         y: b.up ? level - GAP : level + GAP,
@@ -142,6 +145,42 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
         size: b.internal ? 9 : 11,
         bold: !b.internal,
       });
+    }
+    if (settings.equals) {
+      for (const e of found.equals) {
+        if (e.to < range.from || e.from > range.to) continue;
+        const [x1, x2, y1, y2] = [x(e.from), x(e.to), y(e.fromPrice), y(e.price)];
+        if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+        const color = e.high ? LUX_RED : LUX_TEAL;
+        this.lines.push({ x1, x2, y: y1, y2, color, dash: [1, 2] });
+        labels.push({
+          x: (x1 + x2) / 2,
+          y: e.high ? Math.min(y1, y2) - GAP : Math.max(y1, y2) + GAP,
+          text: e.high ? "EQH" : "EQL",
+          color,
+          above: e.high,
+          size: 9,
+          bold: false,
+        });
+      }
+    }
+    if (settings.extremes) {
+      for (const e of found.extremes) {
+        const [x1, level] = [x(e.index), y(e.price)];
+        if (x1 === null || level === null) continue;
+        const right = timeScale.width();
+        const color = e.high ? LUX_RED : LUX_TEAL;
+        this.lines.push({ x1, x2: right, y: level, color, dash: [] });
+        labels.push({
+          x: right - 40,
+          y: e.high ? level - GAP : level + GAP,
+          text: `${e.strong ? "Strong" : "Weak"} ${e.high ? "High" : "Low"}`,
+          color,
+          above: e.high,
+          size: 11,
+          bold: true,
+        });
+      }
     }
     if (settings.swingPoints) {
       for (const p of found.swings) {
@@ -197,10 +236,10 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
       ctx.lineWidth = 1;
       for (const l of this.lines) {
         ctx.strokeStyle = l.color;
-        ctx.setLineDash(l.dashed ? [4, 3] : []);
+        ctx.setLineDash(l.dash);
         ctx.beginPath();
         ctx.moveTo(l.x1, Math.round(l.y) + 0.5);
-        ctx.lineTo(l.x2, Math.round(l.y) + 0.5);
+        ctx.lineTo(l.x2, Math.round(l.y2 ?? l.y) + 0.5);
         ctx.stroke();
       }
       ctx.textAlign = "center";

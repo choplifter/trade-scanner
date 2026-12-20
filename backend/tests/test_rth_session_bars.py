@@ -60,3 +60,14 @@ def test_an_early_close_ends_the_session_there():
 
 def test_a_day_without_a_session_is_left_out():
     assert bucket_regular_session(_half_hours(date(2026, 12, 12), "09:30", 4), 2, SESSIONS) == []
+
+
+def test_the_extended_day_runs_from_four_to_eight():
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.market_data.bars import extended_day_only
+    from app.services.market_clock import ET
+
+    bars = [SimpleNamespace(timestamp=datetime(2026, 12, 15, hour, tzinfo=ET)) for hour in range(24)]
+    assert [b.timestamp.hour for b in extended_day_only(bars)] == list(range(4, 20))

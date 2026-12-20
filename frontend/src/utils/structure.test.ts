@@ -47,6 +47,18 @@ describe("structure", () => {
     expect(found.low).toBeCloseTo(10.2);
   });
 
+  it("marks equal highs, and the strong high over a falling trend", () => {
+    const twice = structure(path([10, 11, 12, 11, 10, 9, 8, 9, 10, 11, 12, 11, 10, 9, 8, 9, 10, 11, 12, 11, 10, 9, 8, 7, 6, 5, 4]), 4, 2);
+    expect(twice.equals.map((e) => [e.from, e.to, e.high])).toEqual([
+      [7, 15, false],
+      [11, 19, true],
+    ]);
+    expect(twice.extremes).toEqual([
+      { index: 19, price: 12.1, high: true, strong: true },
+      { index: 26, price: 3.9, high: false, strong: false },
+    ]);
+  });
+
   it("leaves out candles of other sessions and indexes into the full list", () => {
     const mixed = bars.flatMap((b) => [b, { o: 99, h: 99, l: 1, c: 50 }]);
     const over = structureOver(mixed, (i) => i % 2 === 0, 50, 2);

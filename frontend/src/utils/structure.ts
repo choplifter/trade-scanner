@@ -16,8 +16,15 @@
  *  gap      three candles whose outer two do not overlap, the middle one
  *           larger than twice the average body. Gone once traded through.
  *
+ *  equal    two swing points of 3 candles in a row at about the same price
+ *           (within a tenth of the average range): EQH, EQL
+ *  strong   the highest high and lowest low since the last swing points. The
+ *           high is strong while the swing trend is down, the low while it
+ *           is up; the other one is weak, the side the trend is heading for.
+ *
  * Twice over: the swing structure (50 candles) and the internal one (5).
- * backend/app/market_data/structure.py is the same for the breakout study;
+ * backend/app/market_data/structure.py is the same for the breakout study,
+ * which leaves out the last two;
  * structure.fixture.json holds both to one answer.
  */
 
@@ -25,6 +32,8 @@ import type { OhlcBar } from "./luxStrat";
 
 export const SWING_LENGTH = 50;
 export const INTERNAL_LENGTH = 5;
+const EQUAL_LENGTH = 3;
+const EQUAL_WITHIN = 0.1;
 const ATR_LENGTH = 200;
 
 export interface StructureBreak {
@@ -68,12 +77,30 @@ export interface SwingPoint {
   name: "HH" | "LH" | "HL" | "LL" | null;
 }
 
+export interface EqualLevel {
+  from: number;
+  to: number;
+  fromPrice: number;
+  price: number;
+  high: boolean;
+}
+
+export interface Extreme {
+  index: number;
+  price: number;
+  high: boolean;
+  strong: boolean;
+}
+
 export interface Structure {
   breaks: StructureBreak[];
   blocks: OrderBlock[];
   gaps: FairValueGap[];
   /** The swing structure's points (not the internal one's). */
   swings: SwingPoint[];
+  equals: EqualLevel[];
+  /** The standing strong / weak high and low, as of the last candle. */
+  extremes: Extreme[];
 }
 
 interface Level {
@@ -118,10 +145,13 @@ export function structure(
   swingLength = SWING_LENGTH,
   internalLength = INTERNAL_LENGTH,
 ): Structure {
-  const out: Structure = { breaks: [], blocks: [], gaps: [], swings: [] };
+  const out: Structure = { breaks: [], blocks: [], gaps: [], swings: [], equals: [], extremes: [] };
   const atr = averageRange(bars);
   const swing = layer(swingLength, false);
   const internal = layer(internalLength, true);
+  const equal = layer(EQUAL_LENGTH, true);
+  let top: { index: number; price: number } | null = null;
+  let bottom: { index: number; price: number } | null = null;
   let openBlocks: OrderBlock[] = [];
   let openGaps: FairValueGap[] = [];
   let bodySum = 0;
@@ -142,7 +172,12 @@ export function structure(
     const before = above ? s.high : s.low;
     if (above) s.high = { price, index: p, crossed: false };
     else s.low = { price, index: p, crossed: false };
+    if (s === equal && before && Math.abs(before.price - price) < EQUAL_WITHIN * atr[i]) {
+      out.equals.push({ from: before.index, to: p, fromPrice: before.price, price, high: above });
+    }
     if (!s.internal) {
+      if (above) top = { index: p, price };
+      else bottom = { index: p, price };
       const name = !before ? null : above ? (price > before.price ? "HH" : "LH") : price < before.price ? "LL" : "HL";
       out.swings.push({ index: p, price, high: above, name });
     }
@@ -199,8 +234,11 @@ export function structure(
     // What each level was a candle ago: the previous close is held against
     // that one, so a level only just confirmed can be crossed at once.
     const before = [internal, swing].map((s) => [s.high?.price ?? null, s.low?.price ?? null] as const);
+    if (top && bars[i].h >= top.price) top = { index: i, price: bars[i].h };
+    if (bottom && bars[i].l <= bottom.price) bottom = { index: i, price: bars[i].l };
     updateSwing(swing, i);
     updateSwing(internal, i);
+    updateSwing(equal, i);
     [internal, swing].forEach((s, k) => {
       breakLevel(s, true, i, before[k][0]);
       breakLevel(s, false, i, before[k][1]);
@@ -224,6 +262,10 @@ export function structure(
       openGaps.push(gap);
     }
   }
+  // As TypeScript cannot follow assignments made inside updateSwing.
+  const [high, low] = [top, bottom] as ({ index: number; price: number } | null)[];
+  if (high) out.extremes.push({ ...high, high: true, strong: swing.trend === -1 });
+  if (low) out.extremes.push({ ...low, high: false, strong: swing.trend === 1 });
   return out;
 }
 
@@ -248,5 +290,7 @@ export function structureOver(
     blocks: s.blocks.map(zone),
     gaps: s.gaps.map(zone),
     swings: s.swings.map((p) => ({ ...p, index: kept[p.index] })),
+    equals: s.equals.map((e) => ({ ...e, from: kept[e.from], to: kept[e.to] })),
+    extremes: s.extremes.map((e) => ({ ...e, index: kept[e.index] })),
   };
 }
