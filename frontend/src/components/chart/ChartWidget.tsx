@@ -47,6 +47,8 @@ import { RVOL_LOOKBACK } from "../../utils/rvol";
 import { setVolumeProfileSettings, useVolumeProfileSettings } from "../../utils/volumeProfileSettings";
 import { VolumeProfileDialog } from "./VolumeProfileDialog";
 import { StratSettingsDialog } from "./StratSettingsDialog";
+import { StructureSettingsDialog } from "./StructureSettingsDialog";
+import { structureSwitch, useStructureSettings } from "../../utils/structureSettings";
 
 interface ChartWidgetProps {
   symbol: string | null;
@@ -269,6 +271,9 @@ export function ChartWidget({
   const crosshairSync = useCrosshairSync();
   const strat = useStrat(chartId);
   const stratSettings = useStratSettings();
+  const marketStructure = structureSwitch.use(chartId);
+  const structureSettings = useStructureSettings();
+  const [structureSettingsOpen, setStructureSettingsOpen] = useState(false);
   const rvol = useRvol();
   const volumeProfile = useVolumeProfileSettings();
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
@@ -1115,6 +1120,32 @@ export function ChartWidget({
                     ⚙
                   </button>
                 </div>
+                <div className="levels-menu-row">
+                  <label
+                    className="levels-menu-item"
+                    title="Market structure on this chart, by the rules of Smart Money Concepts [LuxAlgo]: a close through the last swing high or low with the trend (BOS) or against it (CHoCH), solid for the large swings and dashed for the small ones, with the order blocks and fair value gaps not yet traded through. Intraday: regular session only. On a candle still forming a break can vanish again until it closes."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={marketStructure}
+                      onChange={() => structureSwitch.set(chartId, !marketStructure)}
+                    />
+                    <span className="indicator-swatch" style={{ background: "#3179f5" }} />
+                    Structure (BOS, CHoCH)
+                  </label>
+                  <button
+                    type="button"
+                    className="levels-menu-gear"
+                    title="Market structure settings: swing and internal, order blocks, fair value gaps, swing length"
+                    aria-label="Market structure settings"
+                    onClick={() => {
+                      setLevelsMenuOpen(false);
+                      setStructureSettingsOpen(true);
+                    }}
+                  >
+                    ⚙
+                  </button>
+                </div>
                 <label
                   className="levels-menu-item"
                   title={`RVOL per candle, as TradingView's Relative Volume at Time: each volume column against the average of the last ${RVOL_LOOKBACK} at the same time of day (daily and up: the last ${RVOL_LOOKBACK} candles). Faint below 0.5×, ordinary around 1×, darker from 1.5×, solid from 2.5×; the value of the candle under the crosshair shows over the volume. A candle still forming reads low until it closes.`}
@@ -1286,6 +1317,8 @@ export function ChartWidget({
             crosshairSyncSymbol={crosshairSync ? symbol : null}
             strat={strat}
             stratSettings={stratSettings}
+            marketStructure={marketStructure}
+            structureSettings={structureSettings}
             rvol={rvol}
             volumeProfile={volumeProfile}
             profileSourceBars={option.kind === "intraday" ? (usingReplayBars ? replay.bars : intraday.bars) : undefined}
@@ -1325,6 +1358,7 @@ export function ChartWidget({
         )}
       </div>
       <StratSettingsDialog open={stratSettingsOpen} onClose={() => setStratSettingsOpen(false)} />
+      <StructureSettingsDialog open={structureSettingsOpen} onClose={() => setStructureSettingsOpen(false)} />
       <VolumeProfileDialog open={profileSettingsOpen} onClose={() => setProfileSettingsOpen(false)} />
     </div>
   );

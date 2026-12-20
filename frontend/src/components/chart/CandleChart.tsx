@@ -32,6 +32,9 @@ import { SESSION_FILLS, etMinutes, sessionBandData, sessionBandOptions, sessionK
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
+import { StructurePrimitive } from "./structurePrimitive";
+import { structureOver } from "../../utils/structure";
+import { DEFAULT_STRUCTURE_SETTINGS, type StructureSettings } from "../../utils/structureSettings";
 import { VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { DEFAULT_VOLUME_PROFILE, type VolumeProfileSettings } from "../../utils/volumeProfileSettings";
 import { luxSide, luxStratOver } from "../../utils/luxStrat";
@@ -162,6 +165,10 @@ interface CandleChartProps {
   stratRthOnly?: boolean;
   /** How the Strat is drawn (utils/stratSettings.ts). */
   stratSettings?: StratSettings;
+  /** BOS, CHoCH, order blocks and fair value gaps (utils/structure.ts);
+   * over the same candles as the Strat. */
+  marketStructure?: boolean;
+  structureSettings?: StructureSettings;
   /** Volume columns shaded by relative volume, and the RVOL readout. */
   rvol?: boolean;
   /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
@@ -674,6 +681,8 @@ export function CandleChart({
   strat = false,
   stratRthOnly = false,
   stratSettings = DEFAULT_STRAT_SETTINGS,
+  marketStructure = false,
+  structureSettings = DEFAULT_STRUCTURE_SETTINGS,
   rvol = false,
   rvolByTime = false,
   volumeProfile = DEFAULT_VOLUME_PROFILE,
@@ -704,6 +713,7 @@ export function CandleChart({
   const latestBarsRef = useRef(bars);
   latestBarsRef.current = bars;
   const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
+  const structurePrimitiveRef = useRef<StructurePrimitive | null>(null);
   const profilePrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
@@ -1358,6 +1368,37 @@ export function CandleChart({
       }
     };
   }, [chartType]);
+
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new StructurePrimitive();
+    series.attachPrimitive(primitive);
+    structurePrimitiveRef.current = primitive;
+    return () => {
+      structurePrimitiveRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // Already gone with the series or the chart.
+      }
+    };
+  }, [chartType]);
+
+  // Drawn beside the candles rather than in them, so it needs no part in
+  // the data effect below. Prices only: it reads on the line chart too.
+  useEffect(() => {
+    structurePrimitiveRef.current?.setData(
+      marketStructure
+        ? structureOver(
+            bars,
+            stratRthOnly ? (i) => sessionKind(toUnixSeconds(bars[i].t)) === "regular" : undefined,
+            structureSettings.swingLength,
+          )
+        : null,
+      structureSettings,
+    );
+  }, [bars, marketStructure, structureSettings, stratRthOnly, chartType]);
 
   // Switching the Strat on or off goes through the data effect below, the
   // same path as a live tick: every series set again, the price series
