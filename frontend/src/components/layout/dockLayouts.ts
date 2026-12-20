@@ -189,7 +189,7 @@ export const BUILT_IN_PROFILES: readonly BuiltInProfile[] = [
   },
   {
     name: "Market",
-    title: "Six symbols on 15m at once: SPY, QQQ, IWM, NVDA, AAPL, MSFT -- type or drop another into any of them",
+    title: "Six symbols on 15m at once: SPY, QQQ, NVDA, TSLA, PLTR, ANT -- type or drop another into any of them",
     build: buildMarket,
   },
 ];

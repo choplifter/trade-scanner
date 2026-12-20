@@ -11,8 +11,8 @@ export interface MarketChartState {
   timeframe: string;
 }
 
-/** The three index ETFs, then the three largest stocks in them. */
-export const MARKET_DEFAULTS: readonly MarketChartState[] = ["SPY", "QQQ", "IWM", "NVDA", "AAPL", "MSFT"].map(
+/** Two index ETFs, then four stocks, as the user picked them. */
+export const MARKET_DEFAULTS: readonly MarketChartState[] = ["SPY", "QQQ", "NVDA", "TSLA", "PLTR", "ANT"].map(
   (symbol) => ({ symbol, timeframe: "15m" }),
 );
 
