@@ -1404,8 +1404,9 @@ export function CandleChart({
           )
         : null,
       structureSettings,
+      dark,
     );
-  }, [bars, marketStructure, structureSettings, stratRthOnly, chartType]);
+  }, [bars, marketStructure, structureSettings, stratRthOnly, chartType, dark]);
 
   // Switching the Strat on or off goes through the data effect below, the
   // same path as a live tick: every series set again, the price series

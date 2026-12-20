@@ -22,9 +22,20 @@ const MAX_ZONES = 5;
 const GAP = 3;
 
 /** Blocks in blue / rose, gaps in green / amber: the two often lie over one
- * another and must be told apart. */
-const BLOCK_COLORS = { up: "49, 121, 245", down: "247, 124, 128" };
-const GAP_COLORS = { up: "0, 190, 110", down: "230, 150, 30" };
+ * another and must be told apart. Dark shades on the light page, light ones
+ * on the dark page, to stand out from it and from the session tint. */
+const ZONE_COLORS = {
+  light: {
+    block: { up: "29, 78, 216", down: "190, 18, 60" },
+    gap: { up: "4, 120, 87", down: "180, 83, 9" },
+    fill: 0.16,
+  },
+  dark: {
+    block: { up: "96, 165, 250", down: "251, 113, 133" },
+    gap: { up: "52, 211, 153", down: "251, 191, 36" },
+    fill: 0.2,
+  },
+};
 
 interface Line {
   x1: number;
@@ -62,7 +73,7 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
-  private data: { found: Structure; settings: StructureSettings } | null = null;
+  private data: { found: Structure; settings: StructureSettings; dark: boolean } | null = null;
 
   private lines: Line[] = [];
   private boxes: Box[] = [];
@@ -88,8 +99,8 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setData(found: Structure | null, settings: StructureSettings) {
-    this.data = found ? { found, settings } : null;
+  setData(found: Structure | null, settings: StructureSettings, dark: boolean) {
+    this.data = found ? { found, settings, dark } : null;
     this.requestUpdate?.();
   }
 
@@ -101,11 +112,12 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
     const range = chart?.timeScale().getVisibleLogicalRange();
     if (!chart || !series || !range || !data) return;
     const { found, settings } = data;
+    const zoneColors = data.dark ? ZONE_COLORS.dark : ZONE_COLORS.light;
     const timeScale = chart.timeScale();
     const x = (index: number) => timeScale.logicalToCoordinate(index as Logical);
     const y = (price: number) => series.priceToCoordinate(price);
 
-    const addZones = (zones: (OrderBlock | FairValueGap)[], colors: typeof BLOCK_COLORS, name: string) => {
+    const addZones = (zones: (OrderBlock | FairValueGap)[], colors: { up: string; down: string }, name: string) => {
       for (const z of zones) {
         const [left, top, bottom] = [x(z.from), y(z.high), y(z.low)];
         if (left === null || top === null || bottom === null) continue;
@@ -119,12 +131,12 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
         });
       }
     };
-    if (settings.gaps) addZones(standing(found.gaps), GAP_COLORS, "FVG");
+    if (settings.gaps) addZones(standing(found.gaps), zoneColors.gap, "FVG");
     if (settings.blocks) {
       // Each structure's own five, as far as that structure is shown.
       for (const internal of [true, false]) {
         if (!(internal ? settings.internal : settings.swing)) continue;
-        addZones(standing(found.blocks.filter((b) => b.internal === internal)), BLOCK_COLORS, "OB");
+        addZones(standing(found.blocks.filter((b) => b.internal === internal)), zoneColors.block, "OB");
       }
     }
 
@@ -207,22 +219,22 @@ export class StructurePrimitive implements ISeriesPrimitive<Time> {
     if (this.boxes.length === 0) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       ctx.save();
-      ctx.font = "9px system-ui, sans-serif";
+      const fill = (this.data?.dark ? ZONE_COLORS.dark : ZONE_COLORS.light).fill;
+      ctx.font = "600 10px system-ui, sans-serif";
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       for (const b of this.boxes) {
         const height = Math.max(1, b.bottom - b.top);
-        // Faint over its width, with a bar where it begins: an overnight gap
-        // can be taller than the day's range and must not bury the candles.
-        ctx.fillStyle = `rgba(${b.rgb}, 0.09)`;
+        // Told by its outline and the bar where it begins, the fill light: an
+        // overnight gap can be taller than the day's range and must not bury
+        // the candles.
+        ctx.fillStyle = `rgba(${b.rgb}, ${fill})`;
         ctx.fillRect(b.x, b.top, mediaSize.width - b.x, height);
-        ctx.fillStyle = `rgba(${b.rgb}, 0.7)`;
-        ctx.fillRect(b.x, b.top, 2, height);
-        if (b.edge) {
-          ctx.strokeStyle = `rgba(${b.rgb}, 0.6)`;
-          ctx.strokeRect(b.x, b.top, mediaSize.width - b.x + 2, height);
-        }
+        ctx.strokeStyle = `rgba(${b.rgb}, ${b.edge ? 1 : 0.6})`;
+        ctx.lineWidth = b.edge ? 1.5 : 1;
+        ctx.strokeRect(b.x, b.top, mediaSize.width - b.x + 3, height);
         ctx.fillStyle = `rgb(${b.rgb})`;
+        ctx.fillRect(b.x, b.top, 3, height);
         ctx.fillText(b.label, mediaSize.width - 4, (b.top + b.bottom) / 2);
       }
       ctx.restore();

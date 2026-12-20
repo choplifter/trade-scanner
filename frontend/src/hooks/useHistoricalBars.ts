@@ -39,7 +39,7 @@ const EMPTY_STATE: HistoricalBarsState = {
 export function useHistoricalBars(
   symbol: string | null,
   alpacaTimeframe: string | null,
-  /** 1Hour: candles of the extended day too (see getSymbolBars). */
+  /** 1Hour, 4Hour: candles of the extended day too (see getSymbolBars). */
   extended = false,
 ): HistoricalBarsState {
   const [state, setState] = useState<HistoricalBarsState>(EMPTY_STATE);

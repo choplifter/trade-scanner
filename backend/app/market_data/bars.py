@@ -489,21 +489,32 @@ def extended_day_only(bars: list) -> list:
     return [b for b in bars if 4 <= b.timestamp.astimezone(ET).hour < 20]
 
 
-async def get_rth_session_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
+def extended_hours(sessions: dict[date, tuple[datetime, datetime]]) -> dict[date, tuple[datetime, datetime]]:
+    """The same days, each from 04:00 to 20:00 ET."""
+    return {
+        day: (hours[0].replace(hour=4, minute=0), hours[0].replace(hour=20, minute=0))
+        for day, hours in sessions.items()
+    }
+
+
+async def get_rth_session_bars(
+    clients: AlpacaClients, symbol: str, timeframe_key: str, extended: bool = False
+) -> list:
     """1Hour/4Hour candles of the regular session, opening at the bell (see
     RTH_SESSION_TIMEFRAMES), over the same lookback and cache as
-    get_historical_bars."""
-    cache_key = f"{timeframe_key}:rth"
+    get_historical_bars. `extended` counts them from 04:00 to 20:00 ET
+    instead: 4h candles at 04:00, 08:00, 12:00 and 16:00."""
+    cache_key = f"{timeframe_key}:{'extended' if extended else 'rth'}"
     cached = _historical_cache_get(symbol, cache_key)
     if cached is not None:
         return cached
     return await _shared_fetch(
-        (cache_key, symbol), lambda: _fetch_rth_session_bars(clients, symbol, timeframe_key, cache_key)
+        (cache_key, symbol), lambda: _fetch_rth_session_bars(clients, symbol, timeframe_key, cache_key, extended)
     )
 
 
 async def _fetch_rth_session_bars(
-    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str
+    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str, extended: bool
 ) -> list:
     _, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
     start = datetime.now(timezone.utc) - lookback
@@ -519,6 +530,8 @@ async def _fetch_rth_session_bars(
     sessions = await asyncio.to_thread(
         sessions_between, start.astimezone(ET).date(), datetime.now(ET).date()
     )
+    if extended:
+        sessions = extended_hours(sessions)
     bars = bucket_regular_session(raw, RTH_SESSION_TIMEFRAMES[timeframe_key], sessions)
     _historical_cache_put(symbol, cache_key, bars)
     return bars

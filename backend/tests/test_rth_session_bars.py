@@ -71,3 +71,11 @@ def test_the_extended_day_runs_from_four_to_eight():
 
     bars = [SimpleNamespace(timestamp=datetime(2026, 12, 15, hour, tzinfo=ET)) for hour in range(24)]
     assert [b.timestamp.hour for b in extended_day_only(bars)] == list(range(4, 20))
+
+
+def test_extended_four_hours_start_at_four():
+    from app.market_data.bars import extended_hours
+
+    out = bucket_regular_session(_half_hours(DAY, "04:00", 32), 8, extended_hours(SESSIONS))
+    assert [_et(b) for b in out] == ["04:00", "08:00", "12:00", "16:00"]
+    assert [b.volume for b in out] == [80, 80, 80, 80]

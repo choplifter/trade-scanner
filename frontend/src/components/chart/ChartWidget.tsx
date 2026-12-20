@@ -424,13 +424,13 @@ export function ChartWidget({
   const usingReplayBars = isReplaySymbol && option.kind === "intraday";
   const intraday = useChartFeed(usingReplayBars ? null : symbol, option.kind === "intraday");
   // The structure as TradingView draws it with extended hours shown needs an
-  // hourly chart's premarket candles too; the Strat needs them gone.
-  const extendedHourly =
-    option.key === "1h" && marketStructure && structureSettings.extendedHours && !strat && !contract;
+  // 1h or 4h chart's premarket candles too; the Strat needs them gone.
+  const extendedCandles =
+    (option.key === "1h" || option.key === "4h") && marketStructure && structureSettings.extendedHours && !strat && !contract;
   const historical = useHistoricalBars(
     symbol,
     option.kind === "historical" && !(contract && replaySession) ? (option.alpacaTimeframe ?? null) : null,
-    extendedHourly,
+    extendedCandles,
   );
   const replay = useReplayBars(usingReplayBars ? symbol : null, replaySession?.as_of ?? null);
   const replayIndicators = useReplayIndicators(usingReplayBars && !contract ? symbol : null, replaySession?.as_of ?? null);
@@ -1294,8 +1294,9 @@ export function ChartWidget({
             cursorMode={cursorMode}
             autoScroll={autoScroll}
             // Session tinting only where a bar sits inside one session --
-            // on daily and coarser charts the distinction does not exist.
-            shadeSessions={(option.kind === "intraday" || extendedHourly) && appSettings.sessionShading}
+            // a 4h candle at 08:00 spans the open, on daily and coarser charts
+            // the distinction does not exist.
+            shadeSessions={(option.kind === "intraday" || (extendedCandles && option.key === "1h")) && appSettings.sessionShading}
             palette={palette}
             hollowCandles={hollow}
             dark={dark}

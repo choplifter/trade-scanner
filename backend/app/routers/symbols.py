@@ -335,7 +335,7 @@ async def get_symbol_bars(
     ),
     extended: bool = Query(
         default=False,
-        description="timeframe=1Hour only: clock-hour candles from 04:00 to 20:00 ET instead of the regular session's.",
+        description="1Hour and 4Hour only: candles from 04:00 to 20:00 ET instead of the regular session's.",
     ),
 ):
     symbol = symbol.upper()
@@ -380,14 +380,17 @@ async def get_symbol_bars(
         # TradingView's RTH chart (RTH_SESSION_TIMEFRAMES). The indicators'
         # hourly anchor stays Alpaca's clock-hour bars either way, so a
         # level does not move with the chart's timeframe.
-        extended = extended and timeframe == "1Hour"
-        rth = timeframe in RTH_SESSION_TIMEFRAMES and not extended
+        # With `extended` the 1h chart takes those clock-hour bars itself.
+        extended_hourly = extended and timeframe == "1Hour"
+        rth = timeframe in RTH_SESSION_TIMEFRAMES and not extended_hourly
         bars, minute_bars = await asyncio.gather(
-            get_rth_session_bars(clients, symbol, timeframe) if rth else get_historical_bars(clients, symbol, timeframe),
+            get_rth_session_bars(clients, symbol, timeframe, extended)
+            if rth
+            else get_historical_bars(clients, symbol, timeframe),
             _already_fetched([]) if part == "bars" else get_intraday_minute_bars(clients, symbol),
         )
         hourly = bars
-        if extended:
+        if extended_hourly:
             bars = extended_day_only(bars)
         indicators = (
             []

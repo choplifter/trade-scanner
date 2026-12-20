@@ -80,7 +80,7 @@ export function StructureSettingsDialog({ open, onClose }: { open: boolean; onCl
         </label>
         <label
           className="strat-settings-row"
-          title="Up to 1h: count premarket and after-hours candles too, as TradingView does with extended hours shown. A 1h chart with the structure on then shows those candles as well, unless it also shows the Strat, which needs the regular session. Off: regular session only. 4h always is."
+          title="Up to 4h: count premarket and after-hours candles too, as TradingView does with extended hours shown. A 1h or 4h chart with the structure on then shows those candles as well, unless it also shows the Strat, which needs the regular session. Off: regular session only."
         >
           <span>Extended hours</span>
           <input

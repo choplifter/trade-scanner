@@ -146,7 +146,7 @@ export function getRecentNewsFeed(
 /** `part`: "bars" answers with the candles alone, "indicators" with the
  * indicators alone. A chart asks for both at once, so its candles show
  * without waiting for the indicators to be computed. `extended`: 1Hour
- * candles of the whole 04:00-20:00 day rather than the regular session. */
+ * and 4Hour candles of the whole 04:00-20:00 day rather than the regular session. */
 export function getSymbolBars(
   symbol: string,
   timeframe = "1Min",
