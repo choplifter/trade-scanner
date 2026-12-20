@@ -42,6 +42,7 @@ from app.scanners.bar_cache import get_cached_5m_bars_multi
 from app.scanners.cot_slices import by_cot_band, covered_symbols
 from app.scanners.momentum_backtest import run_momentum_backtest, sweep_momentum_params
 from app.scanners.strategy_backtest import run_strategy_backtest
+from app.scanners.structure_study import MIN_SIGNALS, TIMEFRAMES, run_structure_study
 from app.scanners.strategy_slices import by_exit_reason, by_session_part, by_vix_band
 from app.strategies.loader import inventory, load_strategies
 
@@ -1370,6 +1371,163 @@ def show_strategy_slices(active_cell, rows, picks_by_strategy):
     )
 
 
+# --- Market structure ---------------------------------------------------------
+
+_STRUCTURE_COLUMNS = [
+    {"name": "Candles", "id": "timeframe"},
+    {"name": "Signal", "id": "label"},
+    {"name": "Reading", "id": "reading"},
+    {"name": "Signals", "id": "signals", "type": "numeric"},
+    {"name": "+1 ATR first", "id": "won_text"},
+    {"name": "Usual", "id": "usual_text"},
+    {"name": "Moved", "id": "held_text"},
+    {"name": "Edge", "id": "edge_text"},
+    {"name": "t", "id": "t_text"},
+    {"name": "1st half", "id": "first_text"},
+    {"name": "2nd half", "id": "second_text"},
+    {"name": "Best / worst ATR", "id": "reach_text"},
+    {"name": "Failed", "id": "failed_text"},
+]
+
+_STRUCTURE_LEFT = [
+    {"if": {"column_id": c}, "textAlign": "left"} for c in ("timeframe", "label", "reading")
+]
+_STRUCTURE_TABLE_STYLE = {
+    **_TABLE_STYLE,
+    "style_cell_conditional": _TABLE_STYLE["style_cell_conditional"] + _STRUCTURE_LEFT,
+}
+
+
+def structure_reading(row: dict) -> str:
+    """In words, what the row's figures support. Twenty-one rows are looked
+    at together, so one at t = 2 is what chance alone would turn up."""
+    if row["signals"] < MIN_SIGNALS or row["t"] is None:
+        return "too few"
+    steady = (row["first_half"] or 0) * (row["second_half"] or 0) > 0
+    if abs(row["t"]) < 3 or not steady:
+        return "no edge"
+    return "edge" if row["edge"] > 0 else "works against you"
+
+
+def _structure_row(row: dict) -> dict:
+    def pct(value, digits=3):
+        return "—" if value is None else f"{value:+.{digits}f}%"
+
+    return {
+        "timeframe": row.get("timeframe", ""),
+        "label": row["label"],
+        "reading": structure_reading(row),
+        "signals": row["signals"],
+        "won_text": _format_share(row["won"]),
+        "usual_text": _format_share(row["usual_won"]),
+        "held_text": pct(row["held"]),
+        "edge_text": pct(row["edge"]),
+        "edge": row["edge"] or 0,
+        "t_text": "—" if row["t"] is None else f"{row['t']:+.1f}",
+        "first_text": pct(row["first_half"]),
+        "second_text": pct(row["second_half"]),
+        "reach_text": f"{row['best']:+.1f} / {row['worst']:+.1f}",
+        "failed_text": _format_share(row["failed"]),
+    }
+
+
+def _structure_section():
+    return html.Div(
+        [
+            html.H3("Market Structure: BOS, CHoCH, Order Blocks, Fair Value Gaps"),
+            html.P(
+                "Every signal the chart's Structure study marks, on regular-session candles, entered at the next "
+                "candle's open: breaks in their direction, order blocks and gaps when price first comes back to them "
+                "and they hold. \"+1 ATR first\" is how often price went one average candle range for the trade "
+                "before one against it, \"Usual\" the same for that stock, time of day and direction on days without "
+                "a signal. \"Moved\" is the average move after 12 candles (or at the close), \"Edge\" what is left of "
+                "it over the usual one -- before costs, so a spread wider than the edge eats it. t counts days rather "
+                "than signals; \"Reading\" calls an edge only from t = 3 and with both halves of the window agreeing. "
+                "\"Failed\": a close back across the level within five candles. Click a row for long and short, "
+                "volume and time of day.",
+                className="benchmark-disclaimer",
+            ),
+            html.Div(
+                [
+                    _labeled_input("Lookback days", "backtest-structure-lookback", 90, min=30, step=10),
+                    _labeled_input("Max symbols", "backtest-structure-max-symbols", 40, min=5, step=5),
+                    _force_refresh_checklist("backtest-structure-force-refresh"),
+                    html.Button("Run Structure Study", id="backtest-structure-run", n_clicks=0),
+                ],
+                style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "marginBottom": "10px", "flexWrap": "wrap"},
+            ),
+            dcc.Loading(html.Div(id="backtest-structure-output"), type="circle"),
+            dash_table.DataTable(
+                id="backtest-structure-table",
+                columns=_STRUCTURE_COLUMNS,
+                data=[],
+                style_data_conditional=_delta_conditional("edge_text", "edge"),
+                **_STRUCTURE_TABLE_STYLE,
+            ),
+            html.Div(id="backtest-structure-slices", style={"marginTop": "12px"}),
+            dcc.Store(id="backtest-structure-rows"),
+        ]
+    )
+
+
+@callback(
+    Output("backtest-structure-output", "children"),
+    Output("backtest-structure-table", "data"),
+    Output("backtest-structure-rows", "data"),
+    Input("backtest-structure-run", "n_clicks"),
+    State("backtest-structure-lookback", "value"),
+    State("backtest-structure-max-symbols", "value"),
+    State("backtest-structure-force-refresh", "value"),
+    prevent_initial_call=True,
+)
+def run_structure_study_callback(_n_clicks, lookback_days, max_symbols, force_refresh):
+    clients = backend_state.alpaca_clients
+    universe = backend_state.universe
+    if clients is None:
+        return html.P(_NOT_READY, className="benchmark-disclaimer"), [], None
+    if not universe:
+        return html.P(_NO_UNIVERSE, className="benchmark-disclaimer"), [], None
+    symbols = _top_symbols(universe, int(max_symbols or 40))
+    try:
+        result = run_async(
+            run_structure_study(
+                clients, symbols, int(lookback_days or 90), force_refresh="refresh" in (force_refresh or [])
+            )
+        )
+    except Exception:
+        logger.exception("Structure study failed")
+        return html.P("Study failed -- check backend logs.", className="benchmark-disclaimer"), [], None
+    rows = result["rows"]
+    summary = (
+        f"{sum(r['signals'] for r in rows)} signals on {', '.join(TIMEFRAMES)} candles, {result['symbols']} symbols "
+        f"(today's most traded in the scanner's price band) over {result['sessions']} sessions."
+    )
+    return html.P(summary, style={"margin": "4px 0"}), [_structure_row(r) for r in rows], rows
+
+
+@callback(
+    Output("backtest-structure-slices", "children"),
+    Input("backtest-structure-table", "active_cell"),
+    State("backtest-structure-rows", "data"),
+    prevent_initial_call=True,
+)
+def show_structure_slices(active_cell, rows):
+    if not active_cell or not rows or active_cell["row"] >= len(rows):
+        return None
+    row = rows[active_cell["row"]]
+    return html.Div(
+        [
+            html.H4(f"{row['label']}, {row['timeframe']} candles", style={"marginTop": "14px", "fontSize": "13px"}),
+            dash_table.DataTable(
+                columns=[c for c in _STRUCTURE_COLUMNS if c["id"] != "timeframe"],
+                data=[_structure_row(s) for s in row["slices"]],
+                style_data_conditional=_delta_conditional("edge_text", "edge"),
+                **_STRUCTURE_TABLE_STYLE,
+            ),
+        ]
+    )
+
+
 async def _vix_closes() -> dict[date, float]:
     async with httpx.AsyncClient(timeout=20.0) as client:
         return await cboe_daily_closes(client, "_VIX")
@@ -1391,7 +1549,7 @@ def layout(**_kwargs):
             ),
             html.Div(
                 [
-                    html.Div([_strategy_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
+                    html.Div([_strategy_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
                     _symbol_panel(),
                 ],
                 className="backtest-layout",
