@@ -21,7 +21,8 @@ import type { HistogramData, HistogramSeriesPartialOptions, UTCTimestamp, Whites
  * price-bearing series, so everything else draws over them.
  *
  * Boundaries are the fixed ET clock: 04:00-09:30 premarket, 09:30-16:00
- * regular, 16:00-20:00 after-hours. Half days (early closes) shade
+ * regular, 16:00-20:00 after-hours; the overnight session around them stays
+ * plain. Half days (early closes) shade
  * 13:00-16:00 as if it were regular session, because the frontend has no
  * exchange calendar -- the same approximation TradingView's fixed session
  * template makes. Classification is by exchange time regardless of the
@@ -29,9 +30,11 @@ import type { HistogramData, HistogramSeriesPartialOptions, UTCTimestamp, Whites
  * New York one.
  */
 
-export type SessionKind = "pre" | "regular" | "post";
+export type SessionKind = "pre" | "regular" | "post" | "night";
 
-/** Minutes after midnight ET. The bell and the close, as fixed clock times. */
+/** Minutes after midnight ET, as fixed clock times. */
+const PREMARKET_OPEN_MINUTES = 4 * 60;
+const AFTER_HOURS_END_MINUTES = 20 * 60;
 const REGULAR_OPEN_MINUTES = 9 * 60 + 30;
 const REGULAR_CLOSE_MINUTES = 16 * 60;
 
@@ -66,6 +69,7 @@ export function etMinutes(unixSeconds: number): number {
 
 export function sessionKind(unixSeconds: number): SessionKind {
   const minutes = etMinutes(unixSeconds);
+  if (minutes < PREMARKET_OPEN_MINUTES || minutes >= AFTER_HOURS_END_MINUTES) return "night";
   if (minutes < REGULAR_OPEN_MINUTES) return "pre";
   if (minutes < REGULAR_CLOSE_MINUTES) return "regular";
   return "post";

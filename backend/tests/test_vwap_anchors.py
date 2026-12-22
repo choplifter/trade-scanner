@@ -62,3 +62,12 @@ def test_both_anchors_reset_together_on_a_new_day():
 
 def test_premarket_anchor_is_none_before_anything_trades():
     assert SessionVwapState(symbol="TEST").premarket_anchored_vwap is None
+
+
+def test_premarket_anchor_leaves_the_overnight_session_out():
+    state = SessionVwapState(symbol="TEST")
+    _feed(state, "2026-08-17", 2, 0, 50.0, 9_000)
+    assert state.premarket_anchored_vwap is None
+    _feed(state, "2026-08-17", 4, 0, 5.0, 1_000)
+    _feed(state, "2026-08-17", 20, 0, 50.0, 9_000)
+    assert state.premarket_anchored_vwap == 5.0

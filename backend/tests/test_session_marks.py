@@ -59,3 +59,16 @@ def test_the_close_is_one_of_the_session_marks():
     bars = [_prior_bar(1, 12.0, 10.0, 11.5)]
 
     assert 11.5 in session_marks.marks_for_session(bars, _DAY)
+
+
+def test_the_premarket_starts_at_four_not_at_midnight():
+    bell = trading_hours_for(_DAY)[0]
+    bars = [
+        _Bar(bell.replace(hour=3, minute=59), 99.0, 1.0, 50.0),
+        _Bar(bell.replace(hour=4, minute=0), 11.0, 10.0, 10.5),
+        _Bar(bell - timedelta(minutes=1), 12.0, 10.5, 11.0),
+        _Bar(bell, 98.0, 2.0, 50.0),
+    ]
+
+    assert session_marks.premarket_range(bars, _DAY) == (12.0, 10.0)
+    assert session_marks.premarket_range(bars[:1], _DAY) == (None, None)

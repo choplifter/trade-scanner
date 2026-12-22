@@ -21,7 +21,7 @@ open and yesterday ended yesterday -- so neither leaks the future into a
 session being replayed.
 """
 
-from app.services.market_clock import ET, trading_hours_for
+from app.services.market_clock import ET, PREMARKET_START, trading_hours_for
 
 
 def _et_date(bar):
@@ -44,7 +44,10 @@ def latest_session_date(bars: list):
 
 
 def premarket_range(bars: list, session_date) -> tuple[float | None, float | None]:
-    """High and low of `session_date`'s premarket, before the opening bell.
+    """High and low of `session_date`'s premarket, 04:00 ET to the opening bell.
+
+    The overnight session before 04:00 does not count: the SIP feed carries
+    its prints, and they put the high or low off TradingView's on most names.
 
     The open comes from the calendar rather than a literal 09:30 so a half
     day is measured against its own bell.
@@ -57,7 +60,9 @@ def premarket_range(bars: list, session_date) -> tuple[float | None, float | Non
     session = [
         bar
         for bar in bars
-        if _et_date(bar) == session_date and bar.timestamp.astimezone(ET) < market_open
+        if _et_date(bar) == session_date
+        and PREMARKET_START <= bar.timestamp.astimezone(ET).time()
+        and bar.timestamp.astimezone(ET) < market_open
     ]
     if not session:
         return None, None

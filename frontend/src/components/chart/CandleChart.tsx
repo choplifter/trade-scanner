@@ -1395,9 +1395,8 @@ export function CandleChart({
             // Intraday, the overnight session never counts (20:00-04:00).
             stratRthOnly
               ? (i) => {
-                  const at = toUnixSeconds(bars[i].t);
-                  if (!structureSettings.extendedHours) return sessionKind(at) === "regular";
-                  return etMinutes(at) >= 4 * 60 && etMinutes(at) < 20 * 60;
+                  const kind = sessionKind(toUnixSeconds(bars[i].t));
+                  return structureSettings.extendedHours ? kind !== "night" : kind === "regular";
                 }
               : undefined,
             structureSettings.swingLength,

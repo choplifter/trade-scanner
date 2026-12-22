@@ -21,7 +21,7 @@ two chances to drift apart.
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from app.services.market_clock import ET
+from app.services.market_clock import AFTERHOURS_END, ET, PREMARKET_START
 
 
 def _typical_price(high: float, low: float, close: float) -> float:
@@ -33,8 +33,8 @@ class SessionVwapState:
     symbol: str
     cum_pv: float = 0.0
     cum_vol: float = 0.0
-    # The same accumulation with no session filter, so it includes premarket
-    # and after-hours prints.
+    # The same accumulation over the extended day, 04:00-20:00 ET: premarket
+    # and after-hours prints too, the overnight session's not.
     cum_pv_premarket: float = 0.0
     cum_vol_premarket: float = 0.0
     session_date: object = field(default=None)
@@ -66,9 +66,9 @@ class SessionVwapState:
         self._maybe_reset(ts_et)
 
         price = bar_vwap if bar_vwap is not None else _typical_price(high, low, close)
-        # The premarket-anchored total takes every print, whatever the hour.
-        self.cum_pv_premarket += price * volume
-        self.cum_vol_premarket += volume
+        if PREMARKET_START <= ts_et.time() < AFTERHOURS_END:
+            self.cum_pv_premarket += price * volume
+            self.cum_vol_premarket += volume
 
         if ts_et.time() < ts_et.replace(hour=9, minute=30, second=0, microsecond=0).time():
             # Pre-market bars don't count toward the *regular-session* VWAP
@@ -83,8 +83,8 @@ class SessionVwapState:
 
     @property
     def premarket_anchored_vwap(self) -> float | None:
-        """VWAP counting every print today, premarket included -- the line
-        TradingView draws. None until something has traded.
+        """VWAP from 04:00 ET, premarket included -- the line TradingView
+        draws. None until something has traded.
         """
         if self.cum_vol_premarket <= 0:
             return None
