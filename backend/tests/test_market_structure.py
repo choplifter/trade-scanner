@@ -177,13 +177,29 @@ def test_at_most_max_levels_are_returned():
     assert len(result) <= ms.MAX_LEVELS
 
 
-def test_labels_carry_the_kiss_count_and_stay_unique():
+def test_labels_carry_the_bounce_strength_strongest_first():
+    """Not the visit count: price running straight through is a visit too."""
+    ctx = _anchored(
+        _bars([(h, l) for h, l in zip(*_walk([10.0, 13.0, 10.0, 13.0, 10.0, 12.0, 11.0, 12.0, 11.0, 12.0, 10.0]))])
+    )
+    result = ms.compute(ctx)
+    scores = [int(key.split()[1]) for key in result]
+
+    assert len(scores) > 1
+    assert scores[0] == 100
+    assert scores == sorted(scores, reverse=True)
+    assert scores[-1] < 100
+
+
+def test_levels_of_equal_strength_keep_separate_labels(monkeypatch):
+    monkeypatch.setattr(
+        ms.levels, "find_scored_levels", lambda *a, **k: [(12.0, 9, 4.0), (10.0, 3, 4.0), (8.0, 20, 1.0)]
+    )
+
     result = ms.compute(_zigzag(cycles=5))
 
-    assert len(set(result)) == len(result)
-    for key in result:
-        assert key.split("x")[0].isdigit(), key
-        assert int(key.split("x")[0]) >= ms.MIN_KISSES
+    assert result == {"bounce 100": 12.0, "bounce 100 #2": 10.0, "bounce 25": 8.0}
+    assert ms.COLORS["bounce 100"] == ms.COLORS["bounce 100 #2"] != ms.COLORS["bounce 25"]
 
 
 def test_every_emitted_label_has_a_colour():
@@ -438,10 +454,8 @@ def test_a_symbol_with_no_rejections_has_no_levels():
     assert levels.find_levels(highs, lows, closes) == []
 
 
-def test_the_visit_count_is_still_what_labels_a_level():
-    """Selection and label answer different questions and both are worth
-    having: the chart says how often a level was tested, while which levels
-    get drawn is decided by what they rejected."""
+def test_find_levels_reports_the_visit_count():
+    """The strategies and the AI context read (price, visits)."""
     highs, lows = _walk([10.0, 13.0, 10.0, 13.0, 10.0, 13.0, 10.0])
     closes = (highs + lows) / 2
 

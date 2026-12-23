@@ -5,8 +5,16 @@ The idea is the ordinary market-structure one: a price that repeatedly
 stopped a move matters more than one that stopped a move once. So candidate
 levels are taken from swing pivots (bars that were a local extreme, i.e.
 where price actually turned), nearby pivots are merged into one level, and
-each surviving level is scored by how many *separate* times price came back
-to it.
+each surviving level has to have been visited at least three *separate* times.
+
+What a level is ranked, labelled and coloured by is a different number: how
+far price was sent back there, all its turns added up ("bounce"). The label
+used to be the visit count ("12x"), and that misled: a visit is counted when
+price runs straight through, too. Measured 2026-12-23 over 40 symbols and 85
+sessions, levels with ten or more visits held no better than those with three
+or four (49-51% against 54-56%) while wearing the strongest colour. Nor did
+the strongest bounces hold clearly better than the weaker ones: the label
+describes what happened at a price, it does not predict.
 
 Counting separate visits rather than touching bars is the load-bearing part.
 Price hugging a level for forty minutes is one test of that level, not
@@ -71,54 +79,51 @@ BAND_PCT_OF_RANGE = 2.5
 # second copy would be edited and change nothing, which is the exact
 # failure mode this file's own history warns about.
 
-# More visits, stronger colour. A family not used by the other level
+# Stronger bounce, stronger colour. A family not used by the other level
 # indicators (blue premarket, purple weekly, orange monthly, teal daily) so
-# these do not read as one of them.
-#
-# The ramp runs to 9 rather than stopping at 6 because measured counts reach
-# 12: with a shorter ramp most of a chart's levels saturate at the darkest
-# shade and the colour stops encoding anything -- IREN came back 12x/11x/
-# 10x/10x/7x all in one colour, which is five lines claiming equal weight.
-_SHADES = {
-    3: "#cbb0c6",
-    4: "#b98ab0",
-    5: "#a86f9f",
-    6: "#97548e",
-    7: "#86397d",
-    8: "#75216c",
-}
-# Anything past the ramp. Saturating here is fine -- by this point the level
-# has been tested far more than the method's threshold and the exact count
-# matters less than that it is the strongest thing on the chart.
-_STRONGEST = "#5d0f56"
+# these do not read as one of them. Each shade from its score upwards.
+_SHADES = [
+    (90, "#5d0f56"),
+    (75, "#75216c"),
+    (60, "#86397d"),
+    (45, "#97548e"),
+    (30, "#a86f9f"),
+    (15, "#b98ab0"),
+    (0, "#cbb0c6"),
+]
 
 
-def _shade(kisses: int) -> str:
-    return _SHADES.get(kisses, _STRONGEST)
+def _shade(score: int) -> str:
+    return next(colour for floor, colour in _SHADES if score >= floor)
 
 
 # How these lines are drawn. Width in pixels, dash one of solid / dotted /
 # dashed / large-dashed / sparse-dotted. Omit either key for the default.
 #
 # Heavier than the range levels rather than a differently dashed: these are
-# derived from a count of visits rather than read off one completed period,
+# derived from repeated turns rather than read off one completed period,
 # and the extra weight says "more evidence behind this line" without adding a
 # fourth pattern to tell apart at a glance.
 STYLE = {"width": 3, "dash": "dashed"}
 
 
-def _key(kisses: int, ordinal: int) -> str:
-    """Label for one level: how many times it was kissed, plus a
-    disambiguator when two levels tie -- the dict the loader returns is keyed
-    by these, so they have to be unique."""
-    return f"{kisses}x" if ordinal == 1 else f"{kisses}x #{ordinal}"
+def _key(score: int, ordinal: int) -> str:
+    """Label for one level: its bounce strength, 100 being the strongest level
+    of this symbol, plus a disambiguator when two levels tie -- the dict the
+    loader returns is keyed by these, so they have to be unique."""
+    return f"bounce {score}" if ordinal == 1 else f"bounce {score} #{ordinal}"
+
+
+# Scores are rounded to this: finer would claim a precision the measure does
+# not have, and COLORS below travels with every chart load.
+_SCORE_STEP = 5
 
 
 # Built rather than written out, so every key compute() can emit has a colour
 # and none fall through to the loader's grey default.
 COLORS = {
-    _key(kisses, ordinal): _shade(kisses)
-    for kisses in range(MIN_KISSES, 40)
+    _key(score, ordinal): _shade(score)
+    for score in range(_SCORE_STEP, 101, _SCORE_STEP)
     for ordinal in range(1, MAX_LEVELS + 1)
 }
 
@@ -135,7 +140,7 @@ def compute(ctx) -> dict:
     if df.empty:
         return {}
 
-    found = levels.find_levels(
+    found = levels.find_scored_levels(
         df["high"].to_numpy(dtype=float),
         df["low"].to_numpy(dtype=float),
         df["close"].to_numpy(dtype=float),
@@ -144,9 +149,15 @@ def compute(ctx) -> dict:
         range_fraction_pct=BAND_PCT_OF_RANGE,
     )
 
+    if not found:
+        return {}
+
+    # Relative to the strongest level drawn, which comes first.
+    strongest = found[0][2]
     result: dict[str, float] = {}
     counts: dict[int, int] = {}
-    for level, kisses in found:
-        counts[kisses] = counts.get(kisses, 0) + 1
-        result[_key(kisses, counts[kisses])] = level
+    for level, _visits, strength in found:
+        score = max(_SCORE_STEP, _SCORE_STEP * round(100 * strength / strongest / _SCORE_STEP))
+        counts[score] = counts.get(score, 0) + 1
+        result[_key(score, counts[score])] = level
     return result

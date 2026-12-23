@@ -317,7 +317,26 @@ def find_levels(
     max_levels: int = MAX_LEVELS,
     range_fraction_pct: float = _RANGE_FRACTION_PCT,
 ) -> list[tuple[float, int]]:
-    """(price, visits) for each surviving level, strongest first.
+    """(price, visits) for each surviving level, strongest first. See
+    find_scored_levels, which also says how strong."""
+    return [
+        (level, visits)
+        for level, visits, _ in find_scored_levels(
+            highs, lows, closes, min_visits, max_levels, range_fraction_pct
+        )
+    ]
+
+
+def find_scored_levels(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    min_visits: int = MIN_VISITS,
+    max_levels: int = MAX_LEVELS,
+    range_fraction_pct: float = _RANGE_FRACTION_PCT,
+) -> list[tuple[float, int, float]]:
+    """(price, visits, strength) for each surviving level, strongest first.
+    Strength is rejection_strength: the total distance price was sent back.
 
     Feed this **hourly** bars. Feeding it the execution timeframe is not a
     coarser or finer version of the same answer, it is a different set of
@@ -365,15 +384,15 @@ def find_levels(
     # deterministic -- two runs over the same bars must not reorder.
     qualifying.sort(key=lambda item: (-item[2], -item[0]))
 
-    kept: list[tuple[float, int]] = []
-    for level, visits, _strength in qualifying:
-        gaps = [(other, abs(level - other)) for other, _ in kept]
+    kept: list[tuple[float, int, float]] = []
+    for level, visits, strength in qualifying:
+        gaps = [(other, abs(level - other)) for other, *_ in kept]
         if any(gap <= band * _MIN_SEPARATION_MULTIPLE for _, gap in gaps):
             continue
         crowding = [other for other, gap in gaps if gap <= band * _SEPARATION_MULTIPLE]
         if any(not is_separated(highs, lows, level, other, band) for other in crowding):
             continue
-        kept.append((level, visits))
+        kept.append((level, visits, strength))
         if len(kept) >= max_levels:
             break
     return kept
