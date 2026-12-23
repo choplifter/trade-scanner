@@ -236,9 +236,21 @@ function commit(next: DockProfilesState) {
   emit();
 }
 
-// Another machine's profiles, once the server's copy arrives.
-subscribeRemote(PROFILES_KEY, (raw) => {
-  state = parse(raw);
+/** The server's profiles plus the names only this browser had. */
+export function joinProfiles(remote: DockProfilesState, own: DockProfilesState): DockProfilesState {
+  return { ...remote, saved: { ...own.saved, ...remote.saved } };
+}
+
+// The person's profiles, once the server's copy arrives. Until then this is
+// what was stored before anyone was known to be logged in, not their own.
+subscribeRemote(PROFILES_KEY, (raw, previous) => {
+  const remote = parse(raw);
+  const joined = joinProfiles(remote, parse(previous));
+  if (Object.keys(joined.saved).length > Object.keys(remote.saved).length) {
+    commit(joined);
+    return;
+  }
+  state = remote;
   emit();
 });
 

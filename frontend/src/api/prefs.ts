@@ -32,6 +32,9 @@ export const SYNCED_PREF_KEYS = [
   "layout:dock:tablet",
   "layout:grid:tablet",
   "layout:mode:tablet",
+  // The arrangements saved under a name (components/layout/dockLayouts.ts).
+  "layout:dock:profiles",
+  "layout:dock:profiles:tablet",
   "chart:cursorMode",
   "chart:visibleIndicators",
   "chart:visibleTradeLevels",
@@ -63,9 +66,16 @@ export const SYNCED_PREF_KEYS = [
   "alarms:enabled",
 ] as const;
 
+/** Keys that were sent to the server for a while without ever being read
+ * back, so two browsers can each hold something the other lacks. The first
+ * time such a key arrives in a browser, its listener also gets what that
+ * browser held, to keep what only it had; after that the server's copy
+ * simply wins, so a deletion elsewhere stays one. */
+const JOINED_LATE: ReadonlySet<string> = new Set(["layout:dock:profiles", "layout:dock:profiles:tablet"]);
+
 const PUSH_DEBOUNCE_MS = 500;
 
-type RemoteListener = (raw: string) => void;
+type RemoteListener = (raw: string, previous: string | null) => void;
 
 let userId: number | null = null;
 let hydrated = false;
@@ -166,12 +176,13 @@ export async function hydratePrefs(id: number): Promise<void> {
   for (const key of SYNCED_PREF_KEYS) {
     const remote = stored[key];
     if (typeof remote === "string") {
+      const previous = takeBeforeJoining(key);
       try {
         localStorage.setItem(scoped(key), remote);
       } catch {
         // Cache only; the listeners below still get the value.
       }
-      listeners.get(key)?.forEach((fn) => fn(remote));
+      listeners.get(key)?.forEach((fn) => fn(remote, previous));
       continue;
     }
     // Nothing stored for this user yet. Whatever this browser holds
@@ -182,6 +193,19 @@ export async function hydratePrefs(id: number): Promise<void> {
     if (local != null) void push(key, local);
   }
   hydrated = true;
+}
+
+/** What this browser held under a JOINED_LATE key, the first time only. */
+function takeBeforeJoining(key: string): string | null {
+  if (!JOINED_LATE.has(key)) return null;
+  const flag = scoped(`prefs:joined:${key}`);
+  try {
+    if (localStorage.getItem(flag) !== null) return null;
+    localStorage.setItem(flag, "1");
+  } catch {
+    return null;
+  }
+  return readOwn(key);
 }
 
 /** This user's own cached value, ignoring the shared legacy key. */
