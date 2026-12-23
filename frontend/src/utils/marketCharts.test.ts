@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { MARKET_DEFAULTS, parseMarketCharts } from "./marketCharts";
 
 describe("parseMarketCharts", () => {
-  it("starts with six charts on 15m", () => {
+  it("starts with six charts on 1h", () => {
     expect(parseMarketCharts(null)).toEqual(MARKET_DEFAULTS);
-    expect(MARKET_DEFAULTS).toHaveLength(6);
-    expect(MARKET_DEFAULTS.every((c) => c.timeframe === "15m")).toBe(true);
+    expect(MARKET_DEFAULTS.map((c) => c.symbol)).toEqual(["SPY", "QQQ", "NVDA", "TSLA", "GOOGL", "ANT"]);
+    expect(MARKET_DEFAULTS.every((c) => c.timeframe === "1h")).toBe(true);
   });
 
   it("keeps each slot's own choice and drops only broken ones", () => {

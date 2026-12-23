@@ -12,8 +12,8 @@ export interface MarketChartState {
 }
 
 /** Two index ETFs, then four stocks, as the user picked them. */
-export const MARKET_DEFAULTS: readonly MarketChartState[] = ["SPY", "QQQ", "NVDA", "TSLA", "PLTR", "ANT"].map(
-  (symbol) => ({ symbol, timeframe: "15m" }),
+export const MARKET_DEFAULTS: readonly MarketChartState[] = ["SPY", "QQQ", "NVDA", "TSLA", "GOOGL", "ANT"].map(
+  (symbol) => ({ symbol, timeframe: "1h" }),
 );
 
 const TICKER_RE = /^[A-Z][A-Z0-9.]{0,9}$/;

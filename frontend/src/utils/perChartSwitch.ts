@@ -16,9 +16,10 @@ function parse(raw: string | null): ByChart {
   }
 }
 
-/** An on/off switch each chart has for itself, off until switched on; one
- * synced pref holds them all. For the chart ids see utils/stratSwitch.ts. */
-export function perChartSwitch(key: string) {
+/** An on/off switch each chart has for itself; one synced pref holds them
+ * all. `defaultOn` says which charts start with it on, until switched. For
+ * the chart ids see utils/stratSwitch.ts. */
+export function perChartSwitch(key: string, defaultOn: (chartId: string) => boolean = () => false) {
   let byChart = parse(getStored(key));
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((fn) => fn());
@@ -38,7 +39,7 @@ export function perChartSwitch(key: string) {
           listeners.add(fn);
           return () => listeners.delete(fn);
         },
-        () => byChart[chartId] ?? false,
+        () => byChart[chartId] ?? defaultOn(chartId),
       );
     },
   };

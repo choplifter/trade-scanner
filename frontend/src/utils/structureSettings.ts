@@ -28,11 +28,11 @@ export const DEFAULT_STRUCTURE_SETTINGS: StructureSettings = {
   swing: true,
   internal: true,
   blocks: true,
-  gaps: true,
+  gaps: false,
   equals: true,
   extremes: true,
   extendedHours: true,
-  swingPoints: false,
+  swingPoints: true,
   swingLength: SWING_LENGTH,
 };
 
@@ -80,4 +80,7 @@ export function useStructureSettings(): StructureSettings {
   );
 }
 
-export const structureSwitch = perChartSwitch(STRUCTURE_CHARTS_KEY);
+/** On the Market screen's charts from the start, elsewhere on request. */
+export const structureOnByDefault = (chartId: string): boolean => chartId.startsWith("market_");
+
+export const structureSwitch = perChartSwitch(STRUCTURE_CHARTS_KEY, structureOnByDefault);

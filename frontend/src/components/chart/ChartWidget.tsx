@@ -85,6 +85,8 @@ const DEFAULT_TIMEFRAME_KEY = "5m";
 // the *visible* set, not a hidden one: the control is a checklist, so each
 // row's checked state has to read directly off this.
 const VISIBLE_INDICATORS_KEY = "chart:visibleIndicators";
+/** What a reader who never touched the checklist starts with. */
+const DEFAULT_VISIBLE_INDICATORS = ["Market Structure", "Monthly Range", "Premarket Range"];
 const PREMIUM_LEVELS_SEEDED_KEY = "chart:premiumLevelsSeeded";
 // The option-derived level sets that arrived after the checklist existed.
 // Same seeding as the premium levels: a name the reader has never seen is
@@ -109,7 +111,7 @@ function loadVisibleIndicators(): Set<string> {
   try {
     const raw = getStored(VISIBLE_INDICATORS_KEY);
     // A toggle stored under a name since changed keeps its state.
-    return renamedIndicators(raw ? (JSON.parse(raw) as string[]) : []);
+    return renamedIndicators(raw ? (JSON.parse(raw) as string[]) : DEFAULT_VISIBLE_INDICATORS);
   } catch {
     // Private browsing, storage disabled, or a value from an older shape --
     // none of which is worth failing a chart over.
@@ -169,9 +171,9 @@ const CURSOR_MODES: { key: CursorMode; label: string; title: string }[] = [
 function loadCursorMode(): CursorMode {
   try {
     const saved = getStored(CURSOR_KEY);
-    return CURSOR_MODES.some((m) => m.key === saved) ? (saved as CursorMode) : "magnet";
+    return CURSOR_MODES.some((m) => m.key === saved) ? (saved as CursorMode) : "crosshair";
   } catch {
-    return "magnet";
+    return "crosshair";
   }
 }
 
@@ -287,8 +289,6 @@ export function ChartWidget({
   useEffect(() => {
     if (focus) setTimeframeKey(focus.timeframeKey);
   }, [focus]);
-  // Off by default -- these are reference lines, not something every chart
-  // view needs cluttered onto it.
   const [visibleIndicators, setVisibleIndicators] = useState<Set<string>>(loadVisibleIndicators);
   const [visibleTradeLevels, setVisibleTradeLevels] = useState<Set<TradeLevelKey>>(loadVisibleTradeLevels);
   // The Levels button just opens/closes this checklist -- there's no
@@ -553,6 +553,9 @@ export function ChartWidget({
     } catch {
       return;
     }
+    // Only for a checklist from before these existed; without one,
+    // DEFAULT_VISIBLE_INDICATORS decides.
+    if (getStored(VISIBLE_INDICATORS_KEY) === null) return;
     setVisibleIndicators((current) => {
       const next = new Set(current);
       for (const name of fresh) next.add(name);
