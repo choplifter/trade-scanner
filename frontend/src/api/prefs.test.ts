@@ -61,3 +61,33 @@ describe("named layouts across machines", () => {
     expect(joined.saved).toEqual({ Mine: { from: "Mine" }, Market: { from: "Market" } });
   });
 });
+
+describe("screener presets across machines", () => {
+  it("keep what only this browser had and hand it up", async () => {
+    const key = "screener.presets";
+    server[key] = JSON.stringify([{ name: "A", dteMin: "30" }]);
+    store[`${key}@u3`] = JSON.stringify([{ name: "A", dteMin: "7" }, { name: "B" }]);
+    const { hydratePrefs } = await import("./prefs");
+    await import("../components/options/screenerPresets");
+
+    await hydratePrefs(3);
+
+    const joined = [{ name: "A", dteMin: "30" }, { name: "B" }];
+    expect(JSON.parse(store[`${key}@u3`])).toEqual(joined);
+    expect(JSON.parse(server[key])).toEqual(joined);
+  });
+
+  it("follow a deletion made elsewhere once joined", async () => {
+    const key = "screener.presets";
+    server[key] = JSON.stringify([{ name: "A" }, { name: "B" }]);
+    const { hydratePrefs } = await import("./prefs");
+    await import("../components/options/screenerPresets");
+    await hydratePrefs(3);
+
+    server[key] = JSON.stringify([{ name: "A" }]);
+    await hydratePrefs(3);
+
+    expect(JSON.parse(store[`${key}@u3`])).toEqual([{ name: "A" }]);
+    expect(JSON.parse(server[key])).toEqual([{ name: "A" }]);
+  });
+});

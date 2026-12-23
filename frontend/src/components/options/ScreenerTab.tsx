@@ -4,7 +4,7 @@ import { NATENBERG, withBook } from "./bookRefs";
 
 import { OrderRejectedError } from "../../api/http";
 import { cancelScreen, getScreenProgress, latestScreen, screenUnderlyings, type ScreenProgress } from "../../api/options";
-import { getStored, setStored } from "../../api/prefs";
+import { setSavedPresets, useSavedPresets } from "./screenerPresets";
 import { useWatchlist } from "../../hooks/useWatchlist";
 import type {
   LoadableStructure,
@@ -941,18 +941,6 @@ export const BUILT_IN_PRESETS: ScreenPreset[] = [
   },
 ];
 
-const PRESETS_KEY = "screener.presets";
-
-function loadPresets(): ScreenPreset[] {
-  try {
-    const raw = getStored(PRESETS_KEY);
-    const list = raw ? (JSON.parse(raw) as ScreenPreset[]) : [];
-    return Array.isArray(list) ? list.filter((p) => p && typeof p.name === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 /** Whether the next report falls before the expiry, and how far into the
  * position: early is the crush arriving while the strikes are far away,
  * late a gap meeting high gamma and little time. */
@@ -1338,7 +1326,7 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
   };
   // Presets: the built-in ones and the reader's own, kept with the other
   // per-user preferences so they follow the login, not the browser.
-  const [savedPresets, setSavedPresets] = useState<ScreenPreset[]>(loadPresets);
+  const savedPresets = useSavedPresets();
   const [presetName, setPresetName] = useState("");
   const [activePreset, setActivePreset] = useState<string>("");
   const allPresets = [...BUILT_IN_PRESETS, ...savedPresets];
@@ -1459,16 +1447,12 @@ export function ScreenerTab({ onSelectSymbol }: ScreenerTabProps) {
   const savePreset = () => {
     const name = presetName.trim();
     if (!name || BUILT_IN_PRESETS.some((b) => b.name === name)) return;
-    const next = [...savedPresets.filter((p) => p.name !== name), snapshot(name)];
-    setSavedPresets(next);
-    setStored(PRESETS_KEY, JSON.stringify(next));
+    setSavedPresets([...savedPresets.filter((p) => p.name !== name), snapshot(name)]);
     setActivePreset(name);
     setPresetName("");
   };
   const deletePreset = (name: string) => {
-    const next = savedPresets.filter((p) => p.name !== name);
-    setSavedPresets(next);
-    setStored(PRESETS_KEY, JSON.stringify(next));
+    setSavedPresets(savedPresets.filter((p) => p.name !== name));
     if (activePreset === name) setActivePreset("");
   };
   const [settingsOpen, setSettingsOpen] = useState(() => stored(STORE_SETTINGS_OPEN) === "1");

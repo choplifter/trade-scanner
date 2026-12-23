@@ -60,6 +60,8 @@ export const SYNCED_PREF_KEYS = [
   // The volume profile, on/off and settings (utils/volumeProfileSettings.ts).
   "chart:volumeProfile",
   "newsFeed:rankedOnly",
+  // The screens saved under a name (components/options/screenerPresets.ts).
+  "screener.presets",
   "options:riskChartOpen",
   // Read by the server too (app.options.expiry_close), not just the browser.
   "options:zeroDteAutoClose",
@@ -71,7 +73,11 @@ export const SYNCED_PREF_KEYS = [
  * time such a key arrives in a browser, its listener also gets what that
  * browser held, to keep what only it had; after that the server's copy
  * simply wins, so a deletion elsewhere stays one. */
-const JOINED_LATE: ReadonlySet<string> = new Set(["layout:dock:profiles", "layout:dock:profiles:tablet"]);
+const JOINED_LATE: ReadonlySet<string> = new Set([
+  "layout:dock:profiles",
+  "layout:dock:profiles:tablet",
+  "screener.presets",
+]);
 
 const PUSH_DEBOUNCE_MS = 500;
 
