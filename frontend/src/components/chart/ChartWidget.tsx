@@ -9,6 +9,7 @@ import { formatLeg, isIndex, parseOcc } from "../../utils/occ";
 import { ContractTicket } from "./ContractTicket";
 import { ToolbarSelect } from "./ToolbarSelect";
 import { deriveMarkers } from "../../utils/moveMarkers";
+import { labelLegend } from "../../utils/chartLabels";
 import { applyMovingAverages, renamedIndicators } from "../../utils/movingAverages";
 import { useTradingContext } from "../../context/TradingContext";
 import { useSpreadLevels } from "../../hooks/useSpreadLevels";
@@ -1193,7 +1194,11 @@ export function ChartWidget({
                   <label
                     key={indicator.name}
                     className={indicator.error ? "levels-menu-item failed" : "levels-menu-item"}
-                    title={indicator.error ? `${indicator.name} failed: ${indicator.error}` : undefined}
+                    title={
+                      indicator.error
+                        ? `${indicator.name} failed: ${indicator.error}`
+                        : labelLegend(indicator.name, Object.keys(indicator.series))
+                    }
                   >
                     <input
                       type="checkbox"

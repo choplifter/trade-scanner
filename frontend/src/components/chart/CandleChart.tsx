@@ -34,6 +34,7 @@ import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
 import { StructurePrimitive } from "./structurePrimitive";
 import { structureOver } from "../../utils/structure";
+import { chartLabel } from "../../utils/chartLabels";
 import { DEFAULT_STRUCTURE_SETTINGS, type StructureSettings } from "../../utils/structureSettings";
 import { VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { DEFAULT_VOLUME_PROFILE, type VolumeProfileSettings } from "../../utils/volumeProfileSettings";
@@ -622,10 +623,6 @@ const DEFAULT_SERIES_STYLE = { width: 2, dash: LineStyle.Solid };
 // An oscillator's reference lines (RSI's 30/70): the chart's own muted
 // grey, so they read as scale rather than as another indicator.
 const GUIDE_COLOR = "#8a8f99";
-/** A sub-series whose own name already says what it is, so the indicator
- * it belongs to adds nothing to the chart label -- a delta line's
- * "16Δ 45d put" among them. */
-const SELF_NAMED_SERIES = /^((EMA|SMA|WMA|VWMA|HMA|RSI)\b|\d+Δ )/;
 // Oscillators (RSI) overlay the bottom fifth of the price pane on a scale
 // of their own, rather than getting a pane: a new pane takes its height out
 // of the candles', so switching RSI on used to squeeze the whole chart.
@@ -1957,14 +1954,7 @@ export function CandleChart({
     indicators.forEach((indicator) => {
       Object.entries(indicator.series).forEach(([subName, value]) => {
         const color = indicator.colors[subName] ?? "#898781";
-        // "EMA" + "EMA 9" reads as "EMA EMA 9" and pushes the label that
-        // much further over the candles. The group name is dropped where the
-        // sub-series already carries it, and where the sub-series names the
-        // study it is ("MA" + "EMA 100" -- the line says what it is without
-        // the set it belongs to).
-        const title = subName.startsWith(indicator.name) || SELF_NAMED_SERIES.test(subName)
-          ? subName
-          : `${indicator.name} ${subName}`;
+        const title = chartLabel(indicator.name, subName);
 
         if (indicator.kind === "level") {
           if (typeof value !== "number") return;

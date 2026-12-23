@@ -1001,7 +1001,7 @@ export function OptionsHelp({ open, onClose, tab, strategy }: OptionsHelpProps) 
           <>
             <h3>Levels the chart draws from this chain</h3>
             <dl>
-              <dt>Call Wall · Put Wall · Flip</dt>
+              <dt>GEX CW · GEX PW · GEX Flip (Call Wall, Put Wall, Flip)</dt>
               <dd>
                 Dealer gamma exposure (GEX) summed over every expiry in the next 45 days, ±15 % around spot: open
                 interest × gamma per strike, calls positive, puts negative, under the usual assumption that dealers are
@@ -1010,17 +1010,17 @@ export function OptionsHelp({ open, onClose, tab, strategy }: OptionsHelpProps) 
                 Flip the price where net gamma changes sign: above it dealers dampen moves, below it they amplify them.
                 Month-scale positioning, moves slowly. The GEX Plan widget spells out the regime.
               </dd>
-              <dt>0DTE Call Wall · 0DTE Put Wall · 0DTE Flip</dt>
+              <dt>CW 0d · PW 0d · Flip 0d (0DTE Call Wall, Put Wall, Flip)</dt>
               <dd>
                 The same profile for the nearest expiry alone, today's while it still trades (after the close, or on a
-                weekend, the next one, tagged with its days: "3d Flip"). Per contract a same-day option carries many
+                weekend, the next one, tagged with its days: "Flip 3d"). Per contract a same-day option carries many
                 times the gamma of a monthly, so these are the walls that matter for the day, and they shift as the day
                 goes on. Alpaca computes no greeks for a contract expiring today, so 0DTE gamma is solved here from each
                 contract's own quote, the same Black-Scholes solver the replayed chain uses; the GEX Plan says "gamma
                 solved from quotes" when that happened. Open interest is last night's, so positions opened today are not
                 in it yet, which understates a busy 0DTE strike.
               </dd>
-              <dt>EM + / EM −</dt>
+              <dt>EM+ 0d · EM− 0d</dt>
               <dd>
                 The expected move to the nearest expiry, read off the at-the-money straddle: call mid plus put mid at the
                 strike nearest spot. Under Black-Scholes the straddle's price <em>is</em> the market's expected absolute
@@ -1030,7 +1030,7 @@ export function OptionsHelp({ open, onClose, tab, strategy }: OptionsHelpProps) 
                 pricing.
                 <BookRefLine refs={[NATENBERG.volatilityAsStdDev]} />
               </dd>
-              <dt>16Δ 45d put · 16Δ 45d call</dt>
+              <dt>16ΔP 45d · 16ΔC 45d</dt>
               <dd>
                 The put and the call strike whose delta is nearest the one chosen under Settings → Chart → Delta lines
                 (16 by default), on the 30-60 day expiry — the monthly where there is one. At 16 delta a strike sits
@@ -1044,7 +1044,7 @@ export function OptionsHelp({ open, onClose, tab, strategy }: OptionsHelpProps) 
               <dt>Levels menu</dt>
               <dd>
                 Each set ("GEX", "Near GEX", "EM band", "Delta lines") is a separate entry in the chart's Levels
-                checklist and can be shown or hidden on its own.
+                checklist and can be shown or hidden on its own; hover an entry for what its labels stand for.
               </dd>
             </dl>
           </>
