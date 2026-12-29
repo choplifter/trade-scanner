@@ -12,6 +12,7 @@ import pytest
 from app.indicators import macro_releases, ten_year_moves
 from app.indicators.context import build_context
 from app.market_data.cboe_history import CboeHistory, Point, parse_daily, parse_intraday
+from app.market_data import macro_calendar
 from app.market_data.macro_calendar import MacroEvent, MacroHistory
 
 UTC = timezone.utc
@@ -209,3 +210,44 @@ def test_a_quarter_outside_the_plan_is_never_asked_again_and_a_failure_waits():
     # on the immediate reload, retried after the wait.
     assert len(refused) == len(set(refused))
     assert len(calls) == first_round + len(set(limited))
+
+
+# --- the chart's wider list ----------------------------------------------
+
+DEC_1 = [
+    {"date": "2026-12-01 15:00:00", "country": "US", "event": "JOLTs Job Openings (Oct)", "estimate": 7.46, "actual": 7.739, "unit": "M"},
+    {"date": "2026-12-01 15:00:00", "country": "US", "event": "JOLTs Job Quits (Oct)", "estimate": 3.2, "actual": 3.3, "unit": "M"},
+    {"date": "2026-12-01 15:00:00", "country": "US", "event": "ISM Manufacturing PMI (Nov)", "estimate": 55, "actual": 55.4, "unit": None},
+    {"date": "2026-12-01 15:00:00", "country": "US", "event": "ISM Manufacturing Prices (Nov)", "estimate": 71, "actual": 70.2, "unit": None},
+    {"date": "2026-12-10 13:30:00", "country": "US", "event": "CPI (Nov)", "estimate": 335.95, "actual": 336.04, "unit": "Index"},
+    {"date": "2026-12-10 13:30:00", "country": "US", "event": "Core Inflation Rate MoM (Nov)", "estimate": 0.2, "actual": 0.2, "unit": "%"},
+]
+
+
+def test_the_chart_list_adds_the_second_rank_with_figures():
+    events = macro_calendar.chart_events_from_rows(DEC_1, date(2026, 12, 1), date(2026, 12, 31))
+    assert [(e.label, e.expected, e.actual, e.major) for e in events] == [
+        ("ISM Mfg", "55", "55.4", False),
+        ("JOLTS", "7.46M", "7.74M", False),
+        # The index level says nothing; the core monthly rate stands for it.
+        ("CPI", "0.2%", "0.2%", True),
+    ]
+
+
+def test_a_result_is_not_told_before_its_minute():
+    events = macro_calendar.chart_events_from_rows(DEC_1, date(2026, 12, 1), date(2026, 12, 31))
+    at = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+    before = macro_calendar.releases_of_day(events, at - timedelta(minutes=5))
+    assert [(r["label"], r["expected"], r["actual"]) for r in before] == [("ISM Mfg", "55", None), ("JOLTS", "7.46M", None)]
+    assert [r["actual"] for r in macro_calendar.releases_of_day(events, at)] == ["55.4", "7.74M"]
+    assert macro_calendar.releases_of_day(events, at + timedelta(days=1)) == []
+
+
+def test_the_daily_chart_keeps_to_the_major_releases():
+    bars = _bars(datetime(2026, 11, 30, 5, 0, tzinfo=UTC), timedelta(days=1), 12)
+    events = macro_calendar.chart_events_from_rows(DEC_1, date(2026, 12, 1), date(2026, 12, 31))
+    as_of = datetime(2026, 12, 11, tzinfo=UTC)
+    daily = macro_releases.compute(build_context("SPY", bars, [], [], "1Day", chart_bars=bars, macro_events=events, as_of=as_of))
+    assert [m["text"] for m in daily["Release"]] == ["CPI"]
+    hourly = macro_releases.compute(build_context("SPY", bars, [], [], "1Hour", chart_bars=bars, macro_events=events, as_of=as_of))
+    assert [m["text"] for m in hourly["Release"]] == ["ISM Mfg · JOLTS", "CPI"]

@@ -1,5 +1,6 @@
 """The scheduled US releases that move the whole market -- FOMC, CPI,
-payrolls, PCE, GDP (app.market_data.macro_calendar's list) -- marked on
+payrolls, PCE, GDP, and below the daily chart also ISM, JOLTS, jobless
+claims and the like (app.market_data.macro_calendar's lists) -- marked on
 the candle they landed in, with a faint column through the whole chart.
 
 Most outsized SPY/QQQ candles sit on one of these, and the column makes
@@ -26,6 +27,8 @@ def compute(ctx) -> dict:
     by_moment: dict = {}
     for event in ctx.macro_events:
         at = event.at
+        if not event.major and ctx.timeframe == MAX_TIMEFRAME:
+            continue  # a day in three would carry one
         if at is None or at > ctx.as_of or (first is not None and at < first):
             continue
         labels = by_moment.setdefault(at, [])

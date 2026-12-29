@@ -1584,6 +1584,33 @@ a.symbol-news-headline {
    "pointer" removes the lines and leaves a crosshair cursor behind. The
    descendant selector is needed because the library owns the canvas and sets
    its own cursor there. */
+/* The replayed day's scheduled releases, over the chart's top left. */
+.chart-releases {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 6px;
+  max-width: calc(100% - 90px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.chart-releases.below-note {
+  top: 26px;
+}
+
+.chart-releases .out {
+  color: var(--text-secondary);
+}
+
 .chart-container.cursor-pointer,
 .chart-container.cursor-pointer canvas {
   cursor: default;

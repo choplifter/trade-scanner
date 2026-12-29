@@ -34,6 +34,7 @@ import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
 import { NoiseAreaPrimitive } from "./noiseAreaPrimitive";
 import type { NoiseArea } from "../../utils/noiseArea";
+import type { ReleaseSlot } from "../../utils/releases";
 import { StructurePrimitive } from "./structurePrimitive";
 import { structureOver } from "../../utils/structure";
 import { chartLabel } from "../../utils/chartLabels";
@@ -174,6 +175,8 @@ interface CandleChartProps {
   structureSettings?: StructureSettings;
   /** The noise area and its signals (utils/noiseArea.ts), intraday only. */
   noiseArea?: NoiseArea | null;
+  /** The replayed day's scheduled releases, as a line at the top. */
+  releases?: ReleaseSlot[];
   /** Volume columns shaded by relative volume, and the RVOL readout. */
   rvol?: boolean;
   /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
@@ -698,6 +701,7 @@ export function CandleChart({
   marketStructure = false,
   structureSettings = DEFAULT_STRUCTURE_SETTINGS,
   noiseArea = null,
+  releases,
   rvol = false,
   rvolByTime = false,
   volumeProfile = DEFAULT_VOLUME_PROFILE,
@@ -2590,6 +2594,16 @@ export function CandleChart({
         ref={containerRef}
         className={`chart-container cursor-${cursorMode}${drawTool ? " chart-drawing" : ""}`}
       />
+      {releases && releases.length > 0 && (
+        // Under the noise area's own line, which the canvas draws at the top.
+        <div className={`chart-releases${noiseArea ? " below-note" : ""}`}>
+          {releases.map((r) => (
+            <span key={r.t} className={r.out ? "out" : undefined}>
+              <strong>{r.clock}</strong> {r.text}
+            </span>
+          ))}
+        </div>
+      )}
       {/* Top of the oscillator strip -- see OSCILLATOR_MARGINS. */}
       <div ref={oscillatorReadoutRef} className="chart-oscillator-readout" hidden />
       <div ref={rvolReadoutRef} className="chart-rvol-readout" hidden />

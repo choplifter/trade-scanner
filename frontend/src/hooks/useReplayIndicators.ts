@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 
 import { getReplayIndicators } from "../api/replay";
 import type { IndicatorResult } from "../types/alpaca";
+import type { Release } from "../utils/releases";
 
 export interface ReplayIndicatorsState {
   vwap: (number | null)[];
   vwapPremarket: (number | null)[];
   indicators: IndicatorResult[];
+  /** The scheduled US releases of the replayed day. */
+  releases: Release[];
   loading: boolean;
   error: string | null;
 }
@@ -15,6 +18,7 @@ const EMPTY: Omit<ReplayIndicatorsState, "loading" | "error"> = {
   vwap: [],
   vwapPremarket: [],
   indicators: [],
+  releases: [],
 };
 
 /**
@@ -49,7 +53,7 @@ export function useReplayIndicators(
     getReplayIndicators(symbol, timeframe, extended)
       .then((res) => {
         if (cancelled) return;
-        setState({ vwap: res.vwap, vwapPremarket: res.vwap_premarket, indicators: res.indicators });
+        setState({ vwap: res.vwap, vwapPremarket: res.vwap_premarket, indicators: res.indicators, releases: res.releases ?? [] });
         setError(null);
       })
       .catch((err: unknown) => {

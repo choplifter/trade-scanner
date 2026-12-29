@@ -5,6 +5,7 @@
  */
 
 import type { NoiseSession } from "../utils/noiseArea";
+import type { Release } from "../utils/releases";
 import { deleteJson, getJson, patchJson, postJson } from "./http";
 import { setReplaySession } from "./replayMode";
 import { getTradingMode, setTradingMode } from "./tradingMode";
@@ -143,6 +144,8 @@ export interface ReplayIndicatorsResponse {
   vwap: (number | null)[];
   vwap_premarket: (number | null)[];
   indicators: IndicatorResult[];
+  /** The scheduled US releases of the replayed day. */
+  releases: Release[];
 }
 
 /** VWAP + the same reference-line/overlay indicators the live chart draws,

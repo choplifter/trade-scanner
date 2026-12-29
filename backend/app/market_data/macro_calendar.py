@@ -18,10 +18,12 @@ import asyncio
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
+
+from app.services.market_clock import ET
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,29 @@ MACRO_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^gdp growth rate qoq"), "GDP"),
 )
 
+# What the chart marks on top of those: releases that move the index within
+# the minute, but too frequent to dot an expiry strip or a daily chart with.
+CHART_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^ism manufacturing pmi"), "ISM Mfg"),
+    (re.compile(r"^ism services pmi"), "ISM Services"),
+    (re.compile(r"^jolts job openings"), "JOLTS"),
+    (re.compile(r"^adp employment change(?! weekly)"), "ADP"),
+    (re.compile(r"^initial jobless claims"), "Jobless Claims"),
+    (re.compile(r"^producer price index mom"), "PPI"),
+    (re.compile(r"^retail sales mom"), "Retail Sales"),
+    (re.compile(r"^michigan consumer sentiment"), "Michigan"),
+    (re.compile(r"^cb consumer confidence"), "Consumer Confidence"),
+    (re.compile(r"^fomc minutes"), "FOMC Minutes"),
+)
+
+# The row whose figures stand for a release that FMP lists as several; every
+# other label is its own row.
+FIGURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^core inflation rate mom"), "CPI"),
+    (re.compile(r"^core pce price index mom"), "PCE"),
+)
+FIGURE_NAMES = {"CPI": "core m/m", "PCE": "core m/m", "PPI": "m/m", "Retail Sales": "m/m"}
+
 
 @dataclass(frozen=True)
 class MacroEvent:
@@ -58,6 +83,11 @@ class MacroEvent:
     # the chart's release markers (app.indicators.macro_releases) read it.
     # Left out of equality: a release is its day and name.
     at: datetime | None = field(default=None, compare=False)
+    # Forecast and result as text ("7.46M"), for the chart; None when FMP has
+    # none (yet). `major`: one of MACRO_PATTERNS.
+    expected: str | None = field(default=None, compare=False)
+    actual: str | None = field(default=None, compare=False)
+    major: bool = field(default=True, compare=False)
 
     def to_dict(self) -> dict:
         return {"date": self.date.isoformat(), "label": self.label, "event": self.event}
@@ -73,7 +103,62 @@ def macro_label(event_name: str) -> str | None:
     return None
 
 
-def macro_events_from_rows(rows, start: date, end: date, country: str = "US") -> list[MacroEvent]:
+def _label_in(patterns, event_name: str) -> str | None:
+    name = (event_name or "").strip().lower()
+    return next((label for pattern, label in patterns if pattern.search(name)), None)
+
+
+def _figure(value, unit) -> str | None:
+    if not isinstance(value, (int, float)):
+        return None
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return f"{text}{unit if unit in ('%', 'K', 'M', 'B', 'T') else ''}"
+
+
+def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
+    """macro_events_from_rows plus CHART_PATTERNS, with their figures."""
+    rows = [r for r in rows or [] if isinstance(r, dict) and r.get("country") == "US"]
+    figures: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    for row in rows:
+        name, day = row.get("event", ""), str(row.get("date"))[:10]
+        label = _label_in(FIGURE_PATTERNS, name)
+        if label is None:
+            label = macro_label(name) or _label_in(CHART_PATTERNS, name)
+            if label is None or label in {own for _, own in FIGURE_PATTERNS}:
+                continue
+        unit = row.get("unit")
+        figures.setdefault((day, label), (_figure(row.get("estimate"), unit), _figure(row.get("actual"), unit)))
+    events = macro_events_from_rows(rows, start, end) + [
+        replace(e, major=False) for e in macro_events_from_rows(rows, start, end, label_of=lambda n: _label_in(CHART_PATTERNS, n))
+    ]
+    out = []
+    for e in events:
+        expected, actual = figures.get((e.date.isoformat(), e.label), (None, None))
+        out.append(replace(e, expected=expected, actual=actual))
+    return sorted(out, key=lambda e: (e.date, e.label))
+
+
+def releases_of_day(events: list[MacroEvent], as_of: datetime) -> list[dict]:
+    """The releases of the New York day of `as_of`, as known then: the
+    schedule and the forecasts are published ahead, a result only counts
+    from its release minute on."""
+    day = as_of.astimezone(ET).date()
+    return [
+        {
+            "t": int(e.at.timestamp()),
+            "label": e.label,
+            "figure": FIGURE_NAMES.get(e.label),
+            "expected": e.expected,
+            "actual": e.actual if e.at <= as_of else None,
+        }
+        for e in sorted((e for e in events if e.at is not None), key=lambda e: e.at)
+        if e.at.astimezone(ET).date() == day
+    ]
+
+
+def macro_events_from_rows(
+    rows, start: date, end: date, country: str = "US", label_of=macro_label
+) -> list[MacroEvent]:
     """Pure: the tracked releases in [start, end], one per day and label
     (FMP lists "CPI" and "Core CPI" as two rows on the same morning)."""
     seen: set[tuple[date, str]] = set()
@@ -81,7 +166,7 @@ def macro_events_from_rows(rows, start: date, end: date, country: str = "US") ->
     for row in rows or []:
         if not isinstance(row, dict) or row.get("country") != country:
             continue
-        label = macro_label(row.get("event", ""))
+        label = label_of(row.get("event", ""))
         if label is None:
             continue
         raw = row.get("date")
@@ -276,4 +361,4 @@ class MacroHistory:
             logger.warning("FMP economic calendar fetch failed for %s..%s (HTTP %s)", start, end, resp.status_code)
             self._failed_at[start] = self._now()
             return None
-        return macro_events_from_rows(rows, start, end)
+        return chart_events_from_rows(rows, start, end)

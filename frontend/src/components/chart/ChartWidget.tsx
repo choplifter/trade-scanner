@@ -51,6 +51,7 @@ import { setVolumeProfileSettings, useVolumeProfileSettings } from "../../utils/
 import { VolumeProfileDialog } from "./VolumeProfileDialog";
 import { StratSettingsDialog } from "./StratSettingsDialog";
 import { StructureSettingsDialog } from "./StructureSettingsDialog";
+import { releaseSlots } from "../../utils/releases";
 import { noiseAreaSwitch } from "../../utils/noiseArea";
 import { useNoiseArea } from "../../hooks/useNoiseArea";
 import { structureSwitch, useStructureSettings } from "../../utils/structureSettings";
@@ -450,6 +451,14 @@ export function ChartWidget({
     replaySession?.as_of ?? null,
     option.alpacaTimeframe ?? "1Min",
     extendedCandles,
+  );
+  // The day's schedule goes with the Macro Releases markers: those can only
+  // sit on candles that exist, so what is still ahead is told in words.
+  const releasesOn = option.kind === "intraday" && visibleIndicators.has("Macro Releases");
+  const replayMoment = replaySession?.as_of ?? null;
+  const releases = useMemo(
+    () => (releasesOn && replayMoment ? releaseSlots(replayIndicators.releases, Date.parse(replayMoment) / 1000) : undefined),
+    [releasesOn, replayMoment, replayIndicators.releases],
   );
   const noiseArea = useNoiseArea(
     noiseAreaOn && option.kind === "intraday" && !contract ? symbol : null,
@@ -1384,6 +1393,7 @@ export function ChartWidget({
             marketStructure={marketStructure}
             structureSettings={structureSettings}
             noiseArea={noiseArea}
+            releases={releases}
             rvol={rvol}
             volumeProfile={volumeProfile}
             profileSourceBars={option.kind === "intraday" ? (usingReplayBars ? replay.bars : intraday.bars) : undefined}
