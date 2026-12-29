@@ -41,6 +41,7 @@ from app.scanners.backtest import run_backtest
 from app.scanners.bar_cache import get_cached_5m_bars_multi
 from app.scanners.cot_slices import by_cot_band, covered_symbols
 from app.scanners.momentum_backtest import run_momentum_backtest, sweep_momentum_params
+from app.scanners.noise_area_study import run_noise_area_study
 from app.scanners.opening_range_study import run_opening_range_study
 from app.scanners.strategy_backtest import run_strategy_backtest
 from app.scanners.structure_study import MIN_SIGNALS, TIMEFRAMES, run_structure_study
@@ -1629,6 +1630,101 @@ def run_opening_range_callback(_n_clicks, lookback_days, cost_bps, confirm, forc
     return html.P(summary, style={"margin": "4px 0"}), [_opening_range_row(r) for r in result["rows"]]
 
 
+_NOISE_AREA_COLUMNS = [
+    {"name": "Symbol", "id": "symbol"},
+    {"name": "", "id": "group"},
+    {"name": "Trades", "id": "trades"},
+    {"name": "Win rate", "id": "won_text"},
+    {"name": "Avg trade", "id": "avg_text"},
+    {"name": "Total", "id": "total_text"},
+    {"name": "Per year", "id": "yearly_text"},
+    {"name": "Sharpe", "id": "sharpe_text"},
+    {"name": "t", "id": "t_text"},
+    {"name": "Max drawdown", "id": "drawdown_text"},
+]
+
+
+def _noise_area_row(row: dict) -> dict:
+    def shown(value, text):
+        return "—" if value is None else text.format(value)
+
+    return {
+        "symbol": row["symbol"],
+        "group": row["label"],
+        "trades": row["trades"] or "—",
+        "won_text": shown(row["won"], "{:.1%}"),
+        "avg_text": shown(row["avg_bps"], "{:+.1f} bp"),
+        "total_text": f"{row['total']:+.1%}",
+        "total": row["total"],
+        "yearly_text": shown(row["yearly"], "{:+.1%}"),
+        "sharpe_text": shown(row["sharpe"], "{:.2f}"),
+        "t_text": shown(row["t"], "{:+.1f}"),
+        "drawdown_text": f"{row['drawdown']:.1%}",
+    }
+
+
+def _noise_area_section():
+    return html.Div(
+        [
+            html.H3("Noise Area Momentum: SPY and QQQ"),
+            html.P(
+                "The rules of Zarattini, Aziz and Barbon, \"Beat the Market\" (2024). The noise area is the average "
+                "move from the open to this time of day over the last 14 sessions, laid around today's open and "
+                "yesterday's close. Every full and half hour from 10:00 ET: long above it and the session VWAP, short "
+                "below both, otherwise flat; closed at the bell. The paper charges about 0.07 bp per side, and the "
+                "result hangs on that figure, so try more. An edge needs t of about 3 and the years agreeing.",
+                className="benchmark-disclaimer",
+            ),
+            html.Div(
+                [
+                    _labeled_input("Lookback days", "backtest-noise-area-lookback", 1100, min=60, step=1),
+                    _labeled_input("Cost bps per side", "backtest-noise-area-cost", 1, min=0, step="any"),
+                    _force_refresh_checklist("backtest-noise-area-force-refresh"),
+                    html.Button("Run Noise Area", id="backtest-noise-area-run", n_clicks=0),
+                ],
+                style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "marginBottom": "10px", "flexWrap": "wrap"},
+            ),
+            dcc.Loading(html.Div(id="backtest-noise-area-output"), type="circle"),
+            dash_table.DataTable(
+                id="backtest-noise-area-table",
+                columns=_NOISE_AREA_COLUMNS,
+                data=[],
+                style_data_conditional=_delta_conditional("total_text", "total"),
+                **_TABLE_STYLE,
+            ),
+        ]
+    )
+
+
+@callback(
+    Output("backtest-noise-area-output", "children"),
+    Output("backtest-noise-area-table", "data"),
+    Input("backtest-noise-area-run", "n_clicks"),
+    State("backtest-noise-area-lookback", "value"),
+    State("backtest-noise-area-cost", "value"),
+    State("backtest-noise-area-force-refresh", "value"),
+    prevent_initial_call=True,
+)
+def run_noise_area_callback(_n_clicks, lookback_days, cost_bps, force_refresh):
+    clients = backend_state.alpaca_clients
+    if clients is None:
+        return html.P(_NOT_READY, className="benchmark-disclaimer"), []
+    try:
+        result = run_async(
+            run_noise_area_study(
+                clients,
+                int(lookback_days or 1100),
+                float(cost_bps or 0),
+                force_refresh="refresh" in (force_refresh or []),
+            )
+        )
+    except Exception:
+        logger.exception("Noise area study failed")
+        return html.P("Study failed -- check backend logs.", className="benchmark-disclaimer"), []
+    summary = f"{result['sessions']} sessions, {result['first']} to {result['last']}."
+    return html.P(summary, style={"margin": "4px 0"}), [_noise_area_row(r) for r in result["rows"]]
+
+
 async def _vix_closes() -> dict[date, float]:
     async with httpx.AsyncClient(timeout=20.0) as client:
         return await cboe_daily_closes(client, "_VIX")
@@ -1650,7 +1746,7 @@ def layout(**_kwargs):
             ),
             html.Div(
                 [
-                    html.Div([_strategy_section(), _opening_range_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
+                    html.Div([_strategy_section(), _opening_range_section(), _noise_area_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
                     _symbol_panel(),
                 ],
                 className="backtest-layout",

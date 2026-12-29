@@ -139,25 +139,29 @@ def with_cost(trade: Trade, cost_bps: float) -> Trade:
     return replace(trade, r=trade.r - (trade.entry + trade.exit) * cost_bps / 10_000 / risk)
 
 
+def regular_days(bars: list, sessions: dict) -> dict[date, list]:
+    """The regular session's candles by day; a session still running or cut
+    short in the feed is left out, having no outcome yet."""
+    days: dict[date, list] = defaultdict(list)
+    for b in bars:
+        at = b.timestamp.astimezone(ET)
+        hours = sessions.get(at.date())
+        if hours and hours[0] <= at < hours[1]:
+            days[at.date()].append(b)
+    return {day: own for day, own in sorted(days.items()) if own[-1].timestamp + BAR >= sessions[day][1]}
+
+
 def replay(bars_by_symbol: dict[str, list], cost_bps: float = 1.0, confirm: bool = True) -> tuple[list[Trade], list[date]]:
     """Every trade in both symbols, and the sessions both had candles for."""
-    days: dict[str, dict[date, list]] = {s: defaultdict(list) for s in PAIR}
     stamps = [b.timestamp.astimezone(ET).date() for s in PAIR for b in bars_by_symbol.get(s, [])]
     if not stamps:
         return [], []
     sessions = sessions_between(min(stamps), max(stamps))
-    for symbol in PAIR:
-        for b in bars_by_symbol.get(symbol, []):
-            at = b.timestamp.astimezone(ET)
-            hours = sessions.get(at.date())
-            if hours and hours[0] <= at < hours[1]:
-                days[symbol][at.date()].append(b)
+    one, two = (regular_days(bars_by_symbol.get(s, []), sessions) for s in PAIR)
     trades, counted = [], []
-    for day, (opened, closed) in sorted(sessions.items()):
-        first, second = days[PAIR[0]].get(day), days[PAIR[1]].get(day)
-        # A session still running has no outcome yet.
-        if not first or not second or first[-1].timestamp + BAR < closed:
-            continue
+    for day in sorted(one.keys() & two.keys()):
+        opened, closed = sessions[day]
+        first, second = one[day], two[day]
         counted.append(day)
         for symbol, own, other in ((PAIR[0], first, second), (PAIR[1], second, first)):
             trades += replay_day(symbol, own, other, opened, closed, cost_bps, confirm)
