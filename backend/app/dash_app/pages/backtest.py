@@ -41,6 +41,7 @@ from app.scanners.backtest import run_backtest
 from app.scanners.bar_cache import get_cached_5m_bars_multi
 from app.scanners.cot_slices import by_cot_band, covered_symbols
 from app.scanners.momentum_backtest import run_momentum_backtest, sweep_momentum_params
+from app.scanners.opening_range_study import run_opening_range_study
 from app.scanners.strategy_backtest import run_strategy_backtest
 from app.scanners.structure_study import MIN_SIGNALS, TIMEFRAMES, run_structure_study
 from app.scanners.strategy_slices import by_exit_reason, by_session_part, by_vix_band
@@ -1528,6 +1529,106 @@ def show_structure_slices(active_cell, rows):
     )
 
 
+_OPENING_RANGE_COLUMNS = [
+    {"name": "Symbol", "id": "symbol"},
+    {"name": "Trades", "id": "group"},
+    {"name": "n", "id": "trades"},
+    {"name": "Win rate", "id": "won_text"},
+    {"name": "Avg R", "id": "avg_text"},
+    {"name": "t", "id": "t_text"},
+    {"name": "Total R", "id": "total_text"},
+    {"name": "Max drawdown", "id": "drawdown_text"},
+    {"name": "Target / stop / time", "id": "exits_text"},
+    {"name": "Stop distance", "id": "risk_text"},
+]
+
+
+def _opening_range_row(row: dict) -> dict:
+    some = row["trades"] > 0
+    return {
+        "symbol": row["symbol"],
+        "group": row["label"],
+        "trades": row["trades"],
+        "won_text": _format_share(None if row["won"] is None else row["won"] * 100),
+        "avg_text": _format_r(row["avg_r"]),
+        "avg_r": row["avg_r"] or 0,
+        "t_text": "—" if row["t"] is None else f"{row['t']:+.1f}",
+        "total_text": f"{row['total_r']:+.1f}R",
+        "drawdown_text": f"{row['drawdown_r']:.1f}R",
+        "exits_text": f"{row['target']:.0%} / {row['stop']:.0%} / {row['time']:.0%}" if some else "—",
+        "risk_text": f"{row['risk_pct']:.2f}%" if some else "—",
+    }
+
+
+def _opening_range_section():
+    return html.Div(
+        [
+            html.H3("Opening Range Rules: SPY and QQQ"),
+            html.P(
+                "Three fixed rules. Entry: a 5-minute candle closes beyond the range of the first 15 minutes and on "
+                "the same side of the session VWAP, SPY and QQQ both, until 11:30 ET. Stop: the middle of the range "
+                "(1R). Exit: 2R, or 15 minutes before the bell; two trades a day at most. Entered at the next "
+                "candle's open; a candle touching stop and target counts as stopped. An edge needs t of about 3 and "
+                "both halves of the window agreeing.",
+                className="benchmark-disclaimer",
+            ),
+            html.Div(
+                [
+                    _labeled_input("Lookback days", "backtest-opening-range-lookback", 180, min=30, step=1),
+                    _labeled_input("Cost bps per side", "backtest-opening-range-cost", 1, min=0, step=0.5),
+                    dcc.Checklist(
+                        id="backtest-opening-range-confirm",
+                        options=[{"label": " Both have to break", "value": "confirm"}],
+                        value=["confirm"],
+                    ),
+                    _force_refresh_checklist("backtest-opening-range-force-refresh"),
+                    html.Button("Run Opening Range Rules", id="backtest-opening-range-run", n_clicks=0),
+                ],
+                style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "marginBottom": "10px", "flexWrap": "wrap"},
+            ),
+            dcc.Loading(html.Div(id="backtest-opening-range-output"), type="circle"),
+            dash_table.DataTable(
+                id="backtest-opening-range-table",
+                columns=_OPENING_RANGE_COLUMNS,
+                data=[],
+                style_data_conditional=_delta_conditional("avg_text", "avg_r"),
+                **_TABLE_STYLE,
+            ),
+        ]
+    )
+
+
+@callback(
+    Output("backtest-opening-range-output", "children"),
+    Output("backtest-opening-range-table", "data"),
+    Input("backtest-opening-range-run", "n_clicks"),
+    State("backtest-opening-range-lookback", "value"),
+    State("backtest-opening-range-cost", "value"),
+    State("backtest-opening-range-confirm", "value"),
+    State("backtest-opening-range-force-refresh", "value"),
+    prevent_initial_call=True,
+)
+def run_opening_range_callback(_n_clicks, lookback_days, cost_bps, confirm, force_refresh):
+    clients = backend_state.alpaca_clients
+    if clients is None:
+        return html.P(_NOT_READY, className="benchmark-disclaimer"), []
+    try:
+        result = run_async(
+            run_opening_range_study(
+                clients,
+                int(lookback_days or 180),
+                float(cost_bps or 0),
+                "confirm" in (confirm or []),
+                force_refresh="refresh" in (force_refresh or []),
+            )
+        )
+    except Exception:
+        logger.exception("Opening range study failed")
+        return html.P("Study failed -- check backend logs.", className="benchmark-disclaimer"), []
+    summary = f"{result['sessions']} sessions, {result['first']} to {result['last']}."
+    return html.P(summary, style={"margin": "4px 0"}), [_opening_range_row(r) for r in result["rows"]]
+
+
 async def _vix_closes() -> dict[date, float]:
     async with httpx.AsyncClient(timeout=20.0) as client:
         return await cboe_daily_closes(client, "_VIX")
@@ -1549,7 +1650,7 @@ def layout(**_kwargs):
             ),
             html.Div(
                 [
-                    html.Div([_strategy_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
+                    html.Div([_strategy_section(), _opening_range_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
                     _symbol_panel(),
                 ],
                 className="backtest-layout",
