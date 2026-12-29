@@ -5692,6 +5692,13 @@ html[data-device="tablet"] .opt-chain-tools .iv-curve-block:has(> .iv-curve-togg
   border-color: var(--event-macro);
 }
 
+/* Nobody had traded it yet at the replayed moment: no prices. */
+.expiry-day.untraded,
+.opt-expiry-day.untraded:disabled {
+  opacity: 0.35;
+  text-decoration: none;
+}
+
 .opt-expiry-day.blocked,
 .opt-expiry-day:disabled {
   opacity: 0.35;

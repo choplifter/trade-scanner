@@ -105,6 +105,25 @@ async def expiries(
         raise HTTPException(status_code=502, detail="Failed to load option expiries")
 
 
+@router.get("/first-trades/{underlying}")
+async def first_trades(underlying: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """In a replay: when each expiry of the strip first traded on the
+    replayed day (null: not at all), for greying out the ones without a
+    price yet. One answer serves the whole day; the reader holds it against
+    the clock. Empty outside a replay, where an expiry is quoted untraded."""
+    try:
+        fetch = getattr((await _service(request, user)).source, "first_trades", None)
+        found = await fetch(underlying.upper()) if fetch is not None else {}
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Sim first trades failed for %s", underlying)
+        raise HTTPException(status_code=502, detail="Failed to load the replayed trades")
+    return {"first_trades": {e.isoformat(): at.isoformat() if at else None for e, at in found.items()}}
+
+
 @router.get("/contract/{symbol}")
 async def contract_quote(symbol: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
     """One contract at the book's moment: bid/ask/mid, greeks, IV."""

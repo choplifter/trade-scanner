@@ -12,6 +12,7 @@ import { useOptionsIdeas } from "../../hooks/useOptionsIdeas";
 import { useOptionsOptimizer } from "../../hooks/useOptionsOptimizer";
 import { useReplaySession } from "../../hooks/useReplaySession";
 import { useHeldExits } from "../../hooks/useHeldExits";
+import { useUntradedExpiries } from "../../hooks/useUntradedExpiries";
 import { useSpreads } from "../../hooks/useSpreads";
 import {
   SHORT_DELTA_MAX,
@@ -185,6 +186,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
     setChainWidth(STRIKE_WIDTHS[0]);
   }, [symbol]);
   const spreads = useSpreads(enabled);
+  const untraded = useUntradedExpiries(symbol, enabled && mode === "simulation");
   useHeldExits(spreads, mode);
   const badge = modeBadge(mode);
   const replayFeed = spreads.account?.feed === "replay";
@@ -710,6 +712,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
             chainLoading={chainLoading}
             events={events}
             optimizer={optimizer}
+            untraded={untraded}
             intent={intent}
             onIntentHandled={(seq) => setIntent((cur) => (cur && cur.seq === seq ? null : cur))}
             onLoad={loadStructure}
@@ -744,6 +747,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
               picking={picking}
               marks={marks}
               earningsDate={events?.earnings?.report_date ?? null}
+              untraded={untraded}
               onSelect={setExpiry}
               onSelectLong={(value) => {
                 manualRef.current = false;

@@ -3,6 +3,7 @@ import { useMemo, type MouseEvent } from "react";
 import { useDragScroll } from "../../hooks/useDragScroll";
 import type { ExpiryInfo } from "../../types/options";
 import { formatExpiry, weekdayOf } from "../../utils/occ";
+import { UNTRADED_NOTE } from "../../utils/untraded";
 import type { ExpiryMarks } from "./eventMarks";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -17,6 +18,8 @@ interface ExpiryAxisProps {
   picking: "short" | "long";
   marks: Map<string, ExpiryMarks>;
   earningsDate: string | null;
+  /** Replay: expiries without a trade yet, greyed (still clickable). */
+  untraded?: ReadonlySet<string>;
   onSelect: (expiry: string) => void;
   onSelectLong: (expiry: string) => void;
   hint?: string | null;
@@ -58,7 +61,7 @@ export function groupByMonth(expiries: ExpiryInfo[]): MonthGroup[] {
  * sit on their first held expiry as dots, spelled out on hover. Dragged
  * sideways when it overflows.
  */
-export function ExpiryAxis({ expiries, expiry, longExpiry, picking, marks, earningsDate, onSelect, onSelectLong, hint }: ExpiryAxisProps) {
+export function ExpiryAxis({ expiries, expiry, longExpiry, picking, marks, earningsDate, untraded, onSelect, onSelectLong, hint }: ExpiryAxisProps) {
   const drag = useDragScroll<HTMLDivElement>();
   const groups = useMemo(() => groupByMonth(expiries), [expiries]);
   const twoLegs = longExpiry !== null;
@@ -81,6 +84,7 @@ export function ExpiryAxis({ expiries, expiry, longExpiry, picking, marks, earni
     const m = marks.get(day.expiry);
     return [
       `${weekdayOf(day.expiry)} ${formatExpiry(day.expiry)} ${day.expiry.slice(0, 4)} · ${day.dte}d · ${day.contract_count} contracts`,
+      untraded?.has(day.expiry) ? UNTRADED_NOTE : null,
       day.expiry === expiry ? (twoLegs ? "short leg's expiry" : "the ticket's expiry") : null,
       day.expiry === longExpiry ? "long leg's expiry" : null,
       m?.earnings && earningsDate ? `first expiry held through earnings on ${formatExpiry(earningsDate)}` : null,
@@ -121,7 +125,7 @@ export function ExpiryAxis({ expiries, expiry, longExpiry, picking, marks, earni
                   <button
                     key={day.expiry}
                     type="button"
-                    className={`expiry-day${isLong ? " long" : ""}${twoLegs && isShort ? " short" : ""}`}
+                    className={`expiry-day${untraded?.has(day.expiry) ? " untraded" : ""}${isLong ? " long" : ""}${twoLegs && isShort ? " short" : ""}`}
                     aria-pressed={isShort}
                     data-expiry={day.expiry}
                     onClick={(e) => click(e, day)}

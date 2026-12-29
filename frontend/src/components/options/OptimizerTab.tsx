@@ -23,6 +23,7 @@ import { formatExpiry, weekdayOf } from "../../utils/occ";
 import { earningsSentence, eventMarks, heldThroughEarnings, IV_PREMIUM_TITLE, ivPremiumSentence, ivPremiumTone, ivRankSentence, ivTone, macroInWindow, macroSentence } from "./eventMarks";
 import type { OptimizerIntent } from "./optimizerIntent";
 import { ResultCard } from "./ResultCard";
+import { UNTRADED_NOTE } from "../../utils/untraded";
 import { optimizerBlockedReason } from "./optimizerBlocked";
 
 interface OptimizerTabProps {
@@ -31,6 +32,8 @@ interface OptimizerTabProps {
    * sizes the implied move the outlook buttons work in. */
   chain: ChainResponse | null;
   expiries: ExpiryInfo[];
+  /** Replay: expiries without a trade yet, so without prices. */
+  untraded: ReadonlySet<string>;
   /** The chain fetch is still out: "no listed options" would be a lie. */
   chainLoading: boolean;
   /** Earnings, macro releases and IV rank for the symbol (useOptionEvents). */
@@ -245,12 +248,14 @@ function ExpiryChips({
   value,
   events,
   allowThroughEarnings,
+  untraded,
   onChange,
 }: {
   expiries: ExpiryInfo[];
   value: string;
   events: OptionEventsResponse | null;
   allowThroughEarnings: boolean;
+  untraded: ReadonlySet<string>;
   onChange: (e: string) => void;
 }) {
   const usable = expiries.filter((e) => pricable(e));
@@ -272,8 +277,10 @@ function ExpiryChips({
               const m = marks.get(e.expiry);
               const through = heldThroughEarnings(e.expiry, events?.earnings);
               const blocked = through && !allowThroughEarnings;
+              const noTrade = untraded.has(e.expiry);
               const notes = [
                 `${weekdayOf(e.expiry)} ${formatExpiry(e.expiry)} · ${e.dte}d`,
+                noTrade ? UNTRADED_NOTE : null,
                 through && events?.earnings?.report_date ? `held through earnings on ${formatExpiry(events.earnings.report_date)}` : null,
                 ...(m?.macro ?? []).map((ev) => `${ev.label} ${formatExpiry(ev.date)} (${ev.event})`),
               ].filter(Boolean);
@@ -281,9 +288,9 @@ function ExpiryChips({
                 <button
                   key={e.expiry}
                   type="button"
-                  className={`opt-expiry-day${m?.earnings ? " has-earnings" : ""}${m?.macro.length ? " has-macro" : ""}${blocked ? " blocked" : ""}`}
+                  className={`opt-expiry-day${m?.earnings ? " has-earnings" : ""}${m?.macro.length ? " has-macro" : ""}${blocked ? " blocked" : noTrade ? " untraded" : ""}`}
                   aria-pressed={e.expiry === value}
-                  disabled={blocked}
+                  disabled={blocked || noTrade}
                   title={notes.join(" · ")}
                   onClick={() => onChange(e.expiry)}
                 >
@@ -371,6 +378,7 @@ export function OptimizerTab({
   symbol,
   chain,
   expiries,
+  untraded,
   chainLoading,
   events,
   optimizer,
@@ -543,7 +551,7 @@ export function OptimizerTab({
   };
   const targetValue = numeric(target);
   const targetPct = targetValue != null && spot ? ((targetValue / spot - 1) * 100).toFixed(1) : null;
-  const canRun = !!symbol && targetValue != null && horizonExpiry !== "" && families.size > 0;
+  const canRun = !!symbol && targetValue != null && horizonExpiry !== "" && !untraded.has(horizonExpiry) && families.size > 0;
   // A disabled button with no reason reads as a broken panel -- and the
   // commonest reason is not the reader's doing at all: a symbol with no
   // listed options can never be optimized.
@@ -554,6 +562,7 @@ export function OptimizerTab({
         expiryCount: expiries.length,
         chainLoading,
         horizonExpiry,
+        horizonUntraded: untraded.has(horizonExpiry),
         familyCount: families.size,
         target: targetValue,
         spot,
@@ -851,7 +860,7 @@ ${ivRankSentence(symbolEvents.iv)}.`
         )}
       </div>
 
-      <ExpiryChips expiries={expiries} value={horizonExpiry} events={symbolEvents} allowThroughEarnings={holdThroughEarnings} onChange={setHorizonExpiry} />
+      <ExpiryChips expiries={expiries} value={horizonExpiry} events={symbolEvents} allowThroughEarnings={holdThroughEarnings} untraded={untraded} onChange={setHorizonExpiry} />
 
       {symbolEvents && (earnings || macroShown.length > 0) && (
         <div className="opt-events">

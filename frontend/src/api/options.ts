@@ -145,6 +145,14 @@ export function getExpiries(underlying: string, opts: { far?: { from: number; to
   return getJson<ExpiriesResponse>(tradingPath(`/trading/options/expiries/${encodeURIComponent(underlying)}${query}`));
 }
 
+/** Replay only: when each expiry first traded on the replayed day, null when
+ * it never did. */
+export function getFirstTrades(underlying: string): Promise<{ first_trades: Record<string, string | null> }> {
+  return getJson<{ first_trades: Record<string, string | null> }>(
+    `/trading/sim/options/first-trades/${encodeURIComponent(underlying)}`,
+  );
+}
+
 /** Days from today to an ISO date (calendar days, local midnight). */
 /** Days from today to `iso` -- or from `from` (YYYY-MM-DD) when given,
  * which is how a replay counts: the distance from the replayed day, not

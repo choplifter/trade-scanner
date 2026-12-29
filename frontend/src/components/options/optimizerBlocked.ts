@@ -13,6 +13,8 @@ export interface BlockedInput {
   expiryCount: number;
   chainLoading: boolean;
   horizonExpiry: string;
+  /** Replay: nobody has traded the horizon expiry yet, so it has no prices. */
+  horizonUntraded?: boolean;
   familyCount: number;
   /** The target price as a number, null when the field is empty or not a
    * price. */
@@ -36,6 +38,9 @@ export function optimizerBlockedReason(input: BlockedInput): string | null {
       : `${symbol} has no listed options, so there is nothing to build from.`;
   }
   if (horizonExpiry === "") return "Pick a horizon expiry above.";
+  if (input.horizonUntraded) {
+    return "The chosen expiry had not traded yet at this point of the replay, so it has no prices. Pick one that is not greyed out.";
+  }
   if (familyCount === 0) return "Pick at least one strategy family under More options.";
   if (target == null) {
     return spot == null

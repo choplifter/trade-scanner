@@ -340,6 +340,23 @@ class ReplayOptionsEngine:
         await self.ensure_symbols(symbols, day)
         return symbols
 
+    async def first_trades(self, underlying: str, day: date) -> dict[date, datetime | None]:
+        """When each expiry of the strip first printed that day, None for
+        one nobody traded. Expiry by expiry, nearest first, so a chain asked
+        for meanwhile gets its turn at the bars."""
+        _contracts, expiries = await self.contracts(underlying, day)
+        out: dict[date, datetime | None] = {}
+        for info in expiries:
+            first: datetime | None = None
+            for symbol in await self.ensure_bars(underlying, day, info.expiry):
+                times, _bars = self._series.get(symbol, ([], []))
+                # A symbol can hold several replayed days.
+                at = next((t for t in times if day_of(t) == day), None)
+                if at is not None and (first is None or at < first):
+                    first = at
+            out[info.expiry] = first
+        return out
+
     def quote_at(self, symbol: str, as_of: datetime) -> BarQuote | None:
         """The last minute bar at or before `as_of` (same rule as
         ReplayEngine.bars_up_to: a bar stamped at as_of counts)."""

@@ -137,6 +137,10 @@ class ReplayQuoteSource:
     async def expiries(self, underlying: str) -> tuple[float, list[ExpiryInfo]]:
         return await self._engine.expiries(underlying.upper(), self._as_of)
 
+    async def first_trades(self, underlying: str) -> dict[date, datetime | None]:
+        """The replayed day's first print per expiry -- see the engine."""
+        return await self._engine.first_trades(underlying.upper(), self.now().date())
+
     async def chain(self, underlying: str, expiry: date, width: float | None = None) -> Chain:
         # A replay reads the contracts it already cached for that day, whose
         # band was fixed when the day was loaded; widening it now would mean

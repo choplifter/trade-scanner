@@ -230,3 +230,10 @@ def test_session_window_and_day_of_are_in_eastern_time():
     assert start == _et(DAY, 9, 30) and end == _et(DAY, 16, 15)
     assert day_of(_et(DAY, 23, 30)) == DAY
     assert day_of(datetime(2026, 8, 13, 2, 0, tzinfo=timezone.utc)) == DAY
+
+
+def test_first_trades_per_expiry_of_the_day():
+    engine = _engine(_default_fixture())
+    first = asyncio.run(engine.first_trades("XYZ", DAY))
+    # The future expiry is listed but nobody traded it.
+    assert first == {EXPIRY_PAST: _et(DAY, 9, 31), EXPIRY_FUTURE: None}

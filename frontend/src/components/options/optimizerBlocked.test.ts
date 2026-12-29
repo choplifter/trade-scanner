@@ -22,6 +22,10 @@ describe("why Find structures is disabled", () => {
     expect(reason({ running: true, target: null })).toBeNull();
   });
 
+  it("says a replayed expiry without trades has no prices", () => {
+    expect(reason({ horizonUntraded: true })).toContain("not greyed out");
+  });
+
   it("names the symbol that has no options at all", () => {
     // The case that started this: the outlook buttons look usable, the
     // button is dead, and nothing on screen says why.
