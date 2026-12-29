@@ -222,7 +222,7 @@ function pricable(e: ExpiryInfo): boolean {
 }
 
 /** Hours from now -- in a replay the replayed moment -- to that day's
- * 16:00 ET close; 0 once it is past. */
+ * 16:00 ET close; negative once it is past. */
 function hoursToCloseEt(): number {
   const replay = getTradingMode() === "simulation" ? getReplaySession() : null;
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -233,7 +233,7 @@ function hoursToCloseEt(): number {
   }).formatToParts(replay ? new Date(replay.as_of) : new Date());
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "24");
   const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-  return Math.max(0, 16 - hour - minute / 60);
+  return 16 - hour - minute / 60;
 }
 
 /** Expiries as OptionStrat lays them out: a month band with its days. An
@@ -301,27 +301,30 @@ function ExpiryChips({
 }
 
 /** One expiry's chain, fetched on demand (the server caches it 15 s); the
- * tab needs the horizon expiry's and the last pre-earnings expiry's ATM IV
- * to price the report itself. Null until in, or when it cannot be had. */
-function useChainFor(symbol: string | null, expiry: string | null, enabled: boolean, fallback: ChainResponse | null): ChainResponse | null {
-  const [chain, setChain] = useState<ChainResponse | null>(null);
+ * tab needs the horizon expiry's ATM IV for the implied move, and with the
+ * last pre-earnings expiry's to price the report itself. Undefined while it
+ * loads, null when it is not asked for or cannot be had. */
+function useChainFor(symbol: string | null, expiry: string | null, enabled: boolean, fallback: ChainResponse | null): ChainResponse | null | undefined {
+  const key = enabled && symbol && expiry ? `${symbol}|${expiry}` : null;
+  const [held, setHeld] = useState<{ key: string; chain: ChainResponse | null } | null>(null);
   useEffect(() => {
-    if (!enabled || !symbol || !expiry) return;
+    if (!key || !symbol || !expiry) return;
     if (fallback && fallback.underlying === symbol && fallback.expiry === expiry) return;
     let cancelled = false;
     getChain(symbol, expiry)
       .then((c) => {
-        if (!cancelled) setChain(c);
+        if (!cancelled) setHeld({ key, chain: c });
       })
       .catch(() => {
-        if (!cancelled) setChain(null);
+        if (!cancelled) setHeld({ key, chain: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [symbol, expiry, enabled, fallback]);
+  }, [symbol, expiry, key, fallback]);
   if (fallback && symbol && fallback.underlying === symbol && fallback.expiry === expiry) return fallback;
-  return chain && chain.underlying === symbol && chain.expiry === expiry ? chain : null;
+  if (!key) return null;
+  return held?.key === key ? held.chain : undefined;
 }
 
 /** The report's own implied move, as a percentage of spot: the horizon
@@ -418,6 +421,7 @@ export function OptimizerTab({
     const r = request && request.underlying === symbol ? request : null;
     setOutlook((r?.outlook as Outlook | undefined) ?? null);
     setTarget(r?.target_low != null ? String(r.target_low) : "");
+    setSizedFor(null);
     setDirectionalMove(r?.target_points && r.target_points.length === 2 ? (r.target_points[1] - r.target_points[0]) / 2 : null);
     setHorizonExpiry(r?.horizon_expiry ?? "");
     setHoldThroughEarnings(!(r?.avoid_earnings ?? false));
@@ -457,13 +461,17 @@ export function OptimizerTab({
     if (before.length) setHorizonExpiry(before[before.length - 1].expiry);
   }, [holdThroughEarnings, earnings, horizonExpiry, expiries]);
 
-  // The one-sigma implied move to the chosen horizon, from the chain on
-  // screen: spot x ATM IV x sqrt(T). What the outlook buttons work in.
+  // The one-sigma implied move to the chosen horizon, from that expiry's own
+  // chain: spot x ATM IV x sqrt(T), as the backend sizes it. What the outlook
+  // buttons work in. The chain on screen may be of another expiry, whose IV
+  // can be a third off; it only stands in while the right one loads.
+  const horizonChain = useChainFor(symbol, horizonExpiry || null, true, chain);
+  const horizonIv = useMemo(() => atmIv(horizonChain ?? null), [horizonChain]);
   const chainIv = useMemo(() => atmIv(chain), [chain]);
-  // Today's expiry counts in hours left to the close, as a fraction of a day.
-  const listedDte = expiries.find((e) => e.expiry === horizonExpiry)?.dte ?? null;
-  const horizonDte = listedDte === 0 ? hoursToCloseEt() / 24 : listedDte;
-  const impliedMove = useMemo(() => impliedMoveOf(spot, chainIv, horizonDte), [spot, chainIv, horizonDte]);
+  // Days to the expiry's 16:00 ET close, the hours of today included.
+  const daysTo = (dte: number | null) => (dte == null ? null : dte + hoursToCloseEt() / 24);
+  const horizonDte = daysTo(expiries.find((e) => e.expiry === horizonExpiry)?.dte ?? null);
+  const impliedMove = useMemo(() => impliedMoveOf(spot, horizonIv ?? chainIv, horizonDte), [spot, horizonIv, chainIv, horizonDte]);
 
   // Earnings inside the horizon: the horizon expiry's chain and the last
   // pre-report expiry's, so the report's own implied move can be read off
@@ -474,10 +482,9 @@ export function OptimizerTab({
     const before = expiries.filter((e) => pricable(e) && e.expiry < earnings.report_date!);
     return before.length ? before[before.length - 1].expiry : null;
   }, [expiries, earnings]);
-  const preDte = expiries.find((e) => e.expiry === preExpiry)?.dte ?? null;
-  const horizonChain = useChainFor(symbol, horizonExpiry || null, horizonThroughEarnings, chain);
+  const preDte = daysTo(expiries.find((e) => e.expiry === preExpiry)?.dte ?? null);
   const preChain = useChainFor(symbol, preExpiry, horizonThroughEarnings, chain);
-  const reportImpliedPct = horizonThroughEarnings ? earningsImpliedPct(horizonChain, horizonDte, preChain, preDte) : null;
+  const reportImpliedPct = horizonThroughEarnings ? earningsImpliedPct(horizonChain ?? null, horizonDte, preChain ?? null, preDte) : null;
 
   /** The target and families a view implies, without touching state -- so
    * the button and a scanner intent share one definition. */
@@ -490,14 +497,31 @@ export function OptimizerTab({
     return { outlook: key, target: spot + view.move * move, directionalMove: null, families: fam };
   };
 
-  const pickOutlook = (key: Outlook) => {
+  // Set while the target is the outlook's and not the reader's own: the
+  // expiry it was sized for, or "" when that expiry's IV was not in yet.
+  const [sizedFor, setSizedFor] = useState<string | null>(null);
+  const applyView = (key: Outlook) => {
     const p = viewParams(key);
-    setOutlook(key);
-    setFamilies(p.families);
     setDirectionalMove(p.directionalMove);
-    if (p.target != null) setTarget(p.target.toFixed(2));
+    if (p.target == null) return;
+    setTarget(p.target.toFixed(2));
+    setSizedFor(horizonIv != null ? horizonExpiry : "");
+  };
+
+  const pickOutlook = (key: Outlook) => {
+    setOutlook(key);
+    setFamilies(new Set(OUTLOOK_STRATEGIES[key]));
+    applyView(key);
     setReason(null);
   };
+
+  // Another expiry, or the expiry's IV just in: the outlook's target is
+  // sized anew. Not on every tick of the spot, which would move it for good.
+  useEffect(() => {
+    if (!outlook || sizedFor === null || sizedFor === horizonExpiry || horizonIv == null || spot == null) return;
+    applyView(outlook);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlook, sizedFor, horizonExpiry, horizonIv, spot]);
 
   // An outlook picked before the chain arrived (a symbol just clicked, a
   // slow fetch) had nowhere to put its target: viewParams needs the spot,
@@ -506,8 +530,7 @@ export function OptimizerTab({
   // typed themselves.
   useEffect(() => {
     if (!outlook || spot == null || target.trim() !== "") return;
-    const p = viewParams(outlook);
-    if (p.target != null) setTarget(p.target.toFixed(2));
+    applyView(outlook);
     // viewParams reads the current families/impliedMove; only the arrival
     // of a spot should trigger this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -623,6 +646,7 @@ export function OptimizerTab({
       setHorizonExpiry(wanted);
       return;
     }
+    if (horizonChain === undefined) return;
     handledRef.current = intent.seq;
     const p = viewParams(intent.outlook);
     const over = intent.request ?? {};
@@ -636,6 +660,7 @@ export function OptimizerTab({
     setFamilies(families);
     setDirectionalMove(p.directionalMove);
     if (target != null) setTarget(target.toFixed(2));
+    setSizedFor(over.target_low == null && target != null ? horizon : null);
     setHorizonExpiry(horizon);
     setReason(intent.reason ?? null);
     const body = bodyFor({
@@ -652,7 +677,7 @@ export function OptimizerTab({
     if (body) optimizer.run({ ...body, ...over });
     onIntentHandled(intent.seq);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [intent?.seq, symbol, chain?.underlying, spot, horizonExpiry, impliedMove]);
+  }, [intent?.seq, symbol, chain?.underlying, spot, horizonExpiry, impliedMove, horizonChain === undefined]);
 
   const toggle = (s: Strategy) =>
     setFamilies((cur) => {
@@ -771,6 +796,7 @@ export function OptimizerTab({
             onChange={(e) => {
               setTarget(e.target.value);
               setDirectionalMove(null);
+              setSizedFor(null);
             }}
           />
           {directionalMove != null && spot != null ? (
@@ -788,7 +814,7 @@ export function OptimizerTab({
           Budget $
           <input type="number" step={50} min={1} value={budget} placeholder="any" onChange={(e) => setBudget(e.target.value)} />
         </label>
-        {impliedMove != null && (
+        {impliedMove != null && horizonIv != null && (
           <span className="order-hint" title="One standard deviation of the move the option market prices to this expiry: spot x ATM IV x sqrt(time). The outlook buttons set the target in these.">
             implied move ±{impliedMove.toFixed(2)} to {formatExpiry(horizonExpiry)}
           </span>

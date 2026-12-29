@@ -796,7 +796,7 @@ export function OptionsHelp({ open, onClose, tab, strategy }: OptionsHelpProps) 
               <dd>
                 OptionStrat's six views, each a shortcut for a target and a set of shapes. The unit is the{" "}
                 <em>implied move</em>: one standard deviation of the move the option market prices to the chosen
-                expiry, spot × ATM IV × √time, shown next to the inputs. Bullish sets the target one implied move above
+                expiry, spot × that expiry's ATM IV × √time, shown next to the inputs. The target follows when you pick another expiry, unless you typed your own. Bullish sets the target one implied move above
                 the spot, Very bullish two; Bearish and Very bearish mirror it; Neutral leaves the target at the spot and
                 searches condors, flies and calendars; Directional expects a move either way and ranks straddles and
                 strangles at both points at once. The target and the families stay editable afterwards.
