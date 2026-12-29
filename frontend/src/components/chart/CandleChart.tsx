@@ -554,6 +554,11 @@ type DraggableLine =
 // grab a thin line without pixel-perfect aim, tight enough not to swallow
 // clicks meant for the chart just below or above it.
 const DRAG_HIT_TOLERANCE_PX = 6;
+// A fingertip covers far more than a mouse pointer.
+const TOUCH_HIT_TOLERANCE_PX = 18;
+// How far a finger moves before its direction decides between moving the
+// line and panning the chart -- the library's own threshold for a pan.
+const TOUCH_DECIDE_PX = 5;
 
 /** Which draggable line, if any, sits under a given pane-local y coordinate
  * right now -- reads each line's *current* price via IPriceLine.options()
@@ -564,7 +569,11 @@ function draggableLineAt(
   y: number,
   priceSeries: ISeriesApi<"Candlestick"> | ISeriesApi<"Line">,
   lines: DraggableLine[],
+  tolerance = DRAG_HIT_TOLERANCE_PX,
 ): DraggableLine | null {
+  // The nearest, not the first: a finger can cover the stop and the target.
+  let best: DraggableLine | null = null;
+  let distance = tolerance;
   for (const entry of lines) {
     // A disposed line (its effect removed it a moment ago but hasn't
     // rebuilt draggableLinesRef yet) throws on .options() rather than
@@ -572,12 +581,15 @@ function draggableLineAt(
     // on every mousemove, for every other line in the list too.
     try {
       const lineY = priceSeries.priceToCoordinate(entry.line.options().price);
-      if (lineY != null && Math.abs(lineY - y) <= DRAG_HIT_TOLERANCE_PX) return entry;
+      if (lineY != null && Math.abs(lineY - y) <= distance) {
+        best = entry;
+        distance = Math.abs(lineY - y);
+      }
     } catch {
       continue;
     }
   }
-  return null;
+  return best;
 }
 
 // Chart instance is created once and mutated imperatively via the
@@ -1104,36 +1116,42 @@ export function CandleChart({
     // API, so this is native mouse events on the container, hit-testing
     // against draggableLinesRef (kept current by the position-lines and
     // indicative-lines effects further down).
+    const dragTo = (y: number) => {
+      const priceSeries = priceSeriesRef.current;
+      const dragging = draggingRef.current;
+      if (!priceSeries || !dragging) return;
+      const price = priceSeries.coordinateToPrice(y);
+      // `!= null` alone isn't enough: NaN is neither null nor undefined,
+      // so a NaN result -- coordinateToPrice can return one while the
+      // price scale is mid-recompute, which is exactly what's happening
+      // right as indicativeLevels/positionLevels changes and the
+      // line-drawing effects tear down and rebuild every line -- would
+      // otherwise sail through and get handed to a real chart price line.
+      // A price line pinned to NaN (or a wild, non-positive value from an
+      // out-of-bounds coordinate) can send the library's own axis/scale
+      // math into a pathological loop with nothing to throw or catch,
+      // which reads as the chart hanging with no console error at all.
+      if (price != null && Number.isFinite(price) && price > 0) {
+        try {
+          dragging.line.applyOptions({ price });
+        } catch {
+          // The line was disposed out from under this drag -- cancelActiveDrag
+          // is meant to catch that before it happens (see its own comment),
+          // this is only a backstop against a case it doesn't. Ending the
+          // drag cleanly beats leaving every remaining mousemove throwing.
+          cancelActiveDrag(dragging.source);
+        }
+      }
+    };
+
     const handleMouseMove = (event: MouseEvent) => {
       const priceSeries = priceSeriesRef.current;
       if (!priceSeries) return;
       const rect = container.getBoundingClientRect();
       const y = event.clientY - rect.top;
 
-      const dragging = draggingRef.current;
-      if (dragging) {
-        const price = priceSeries.coordinateToPrice(y);
-        // `!= null` alone isn't enough: NaN is neither null nor undefined,
-        // so a NaN result -- coordinateToPrice can return one while the
-        // price scale is mid-recompute, which is exactly what's happening
-        // right as indicativeLevels/positionLevels changes and the
-        // line-drawing effects tear down and rebuild every line -- would
-        // otherwise sail through and get handed to a real chart price line.
-        // A price line pinned to NaN (or a wild, non-positive value from an
-        // out-of-bounds coordinate) can send the library's own axis/scale
-        // math into a pathological loop with nothing to throw or catch,
-        // which reads as the chart hanging with no console error at all.
-        if (price != null && Number.isFinite(price) && price > 0) {
-          try {
-            dragging.line.applyOptions({ price });
-          } catch {
-            // The line was disposed out from under this drag -- cancelActiveDrag
-            // is meant to catch that before it happens (see its own comment),
-            // this is only a backstop against a case it doesn't. Ending the
-            // drag cleanly beats leaving every remaining mousemove throwing.
-            cancelActiveDrag(dragging.source);
-          }
-        }
+      if (draggingRef.current) {
+        dragTo(y);
         return;
       }
 
@@ -1210,6 +1228,79 @@ export function CandleChart({
     // never gets its pan/zoom re-enabled -- see reenableChartInteraction.
     window.addEventListener("mouseup", handleMouseUp, true);
 
+    // The same with a finger. Touching a line only marks it: the first few
+    // pixels decide, up or down moves the line, sideways stays a pan of the
+    // chart. These run before the library's own touchmove handler (it sits
+    // on the document), so switching its scrolling off here is in time.
+    // `offset`: from the finger to the line, kept so the line does not jump.
+    let touched: { line: DraggableLine; x: number; y: number; offset: number; moving: boolean } | null = null;
+    const revertTouchDrag = () => {
+      touched = null;
+      const dragging = draggingRef.current;
+      if (!dragging) return;
+      draggingRef.current = null;
+      reenableChartInteraction();
+      try {
+        dragging.line.applyOptions({ price: dragging.startPrice });
+      } catch {
+        // Rebuilt from the current levels in the meantime.
+      }
+    };
+    const handleTouchStart = (event: TouchEvent) => {
+      // A second finger is a pinch, not a move of the line.
+      if (event.touches.length !== 1) return revertTouchDrag();
+      const priceSeries = priceSeriesRef.current;
+      if (!priceSeries) return;
+      const { clientX: x, clientY } = event.touches[0];
+      const y = clientY - container.getBoundingClientRect().top;
+      const line = draggableLineAt(y, priceSeries, draggableLinesRef.current, TOUCH_HIT_TOLERANCE_PX);
+      if (!line) {
+        touched = null;
+        return;
+      }
+      const lineY = priceSeries.priceToCoordinate(line.line.options().price) ?? y;
+      touched = { line, x, y: clientY, offset: lineY - y, moving: false };
+    };
+    const handleTouchMove = (event: TouchEvent) => {
+      if (!touched || event.touches.length !== 1) return;
+      const { clientX, clientY } = event.touches[0];
+      if (touched.moving && !draggingRef.current) {
+        // Cancelled under the finger (cancelActiveDrag): not taken up again.
+        touched = null;
+        return;
+      }
+      if (!touched.moving) {
+        const [dx, dy] = [Math.abs(clientX - touched.x), Math.abs(clientY - touched.y)];
+        if (dx + dy >= TOUCH_DECIDE_PX) {
+          if (dx > dy) {
+            touched = null;
+            return;
+          }
+          try {
+            draggingRef.current = { ...touched.line, startPrice: touched.line.line.options().price };
+            touched.moving = true;
+          } catch {
+            // Rebuilt since it was touched.
+            touched = null;
+            return;
+          }
+          chart.applyOptions({ handleScroll: false, handleScale: false });
+        }
+      }
+      // Safari scrolls the page unless the first move is already claimed.
+      if (event.cancelable) event.preventDefault();
+      if (touched.moving) dragTo(clientY - container.getBoundingClientRect().top + touched.offset);
+    };
+    const handleTouchEnd = () => {
+      if (!touched) return;
+      touched = null;
+      handleMouseUp();
+    };
+    container.addEventListener("touchstart", handleTouchStart, { passive: true });
+    container.addEventListener("touchmove", handleTouchMove, { passive: false });
+    container.addEventListener("touchend", handleTouchEnd);
+    container.addEventListener("touchcancel", revertTouchDrag);
+
     return () => {
       // Before remove(), which disposes the time scale -- reaching for
       // timeScale() afterwards throws.
@@ -1218,6 +1309,10 @@ export function CandleChart({
       container.removeEventListener("mousemove", handleMouseMove);
       container.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mouseup", handleMouseUp, true);
+      container.removeEventListener("touchstart", handleTouchStart);
+      container.removeEventListener("touchmove", handleTouchMove);
+      container.removeEventListener("touchend", handleTouchEnd);
+      container.removeEventListener("touchcancel", revertTouchDrag);
       chart.remove();
       chartRef.current = null;
       priceSeriesRef.current = null;
