@@ -72,3 +72,46 @@ def test_the_premarket_starts_at_four_not_at_midnight():
 
     assert session_marks.premarket_range(bars, _DAY) == (12.0, 10.0)
     assert session_marks.premarket_range(bars[:1], _DAY) == (None, None)
+
+
+def _premarket(closes, step=5, wick=0.3):
+    """One bar per `step` minutes from 08:00, each `wick` around its close."""
+    start = trading_hours_for(_DAY)[0].replace(hour=8, minute=0)
+    return [_Bar(start + timedelta(minutes=step * i), c + wick, c - wick, c) for i, c in enumerate(closes)]
+
+
+def test_a_stray_print_does_not_set_the_premarket_low():
+    """QQQ on 2026-11-19: one trade reported at 660 in a 672 market."""
+    bars = _premarket([672.4, 672.2, 671.5, 671.2, 671.0])
+    bars[2].low = 660.0
+
+    high, low = session_marks.premarket_range(bars, _DAY)
+
+    assert (round(high, 2), round(low, 2)) == (672.7, 670.7)
+
+
+def test_a_stray_print_does_not_set_the_premarket_high():
+    bars = _premarket([672.4, 672.2, 671.5, 671.2, 671.0])
+    bars[0].high = 680.4
+
+    assert round(session_marks.premarket_range(bars, _DAY)[0], 2) == 672.5
+
+
+def test_a_real_drop_keeps_its_low():
+    """Price went there and stayed: the closes follow."""
+    bars = _premarket([672.4, 672.2, 661.0, 661.5, 662.0])
+
+    assert round(session_marks.premarket_range(bars, _DAY)[1], 2) == 660.7
+
+
+def test_minutes_and_five_minute_candles_give_the_same_range():
+    """Also when a minute closes on the stray print."""
+    minutes = _premarket([672.4, 672.2, 672.3, 672.1, 672.2, 672.0, 671.9, 665.7, 671.8, 671.7], step=1)
+    fives = [
+        _Bar(g[0].timestamp, max(b.high for b in g), min(b.low for b in g), g[-1].close)
+        for g in (minutes[:5], minutes[5:])
+    ] + _premarket([0, 0, 671.6, 671.5, 671.7])[2:]
+    minutes += fives[2:]
+
+    assert session_marks.premarket_range(minutes, _DAY) == session_marks.premarket_range(fives, _DAY)
+    assert session_marks.premarket_range(minutes, _DAY)[1] > 671.0

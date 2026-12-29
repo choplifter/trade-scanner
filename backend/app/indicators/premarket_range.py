@@ -24,14 +24,15 @@ _EMPTY = {"High": None, "Low": None}
 
 
 class _Bar:
-    """The three fields session_marks reads, off a chart frame row."""
+    """The four fields session_marks reads, off a chart frame row."""
 
-    __slots__ = ("high", "low", "timestamp")
+    __slots__ = ("close", "high", "low", "timestamp")
 
-    def __init__(self, timestamp, high, low):
+    def __init__(self, timestamp, high, low, close):
         self.timestamp = timestamp
         self.high = high
         self.low = low
+        self.close = close
 
 
 def compute(ctx) -> dict:
@@ -48,7 +49,7 @@ def compute(ctx) -> dict:
 
     # Only the latest date's bars: the measurement reads no others.
     latest = ctx.minute_bars_on(ctx.minute_dates[-1])
-    bars = [_Bar(row.timestamp, row.high, row.low) for row in latest.itertuples()]
+    bars = [_Bar(row.timestamp, row.high, row.low, row.close) for row in latest.itertuples()]
     session_date = session_marks.latest_session_date(bars)
     if session_date is None:
         return _EMPTY
