@@ -40,10 +40,11 @@ below -- e.g. after a server restart.
 import asyncio
 import logging
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from app.alpaca.client import AlpacaClients
 from app.market_data.bars import get_daily_bars_multi
+from app.market_data.stray_prints import without_strays
 from app.market_data.volume_profile import DEFAULT_REFERENCE_SYMBOL, build_fraction_curve
 from app.scanners.backtest import _WARMUP_CALENDAR_PADDING_DAYS, _HistoricalNews
 from app.scanners.bar_cache import DEFAULT_CACHE_DIR, get_cached_5m_bars_multi
@@ -106,6 +107,9 @@ class ReplayEngine:
         # ensure_bars. One lock: a burst of widgets on one new symbol costs
         # one fetch.
         self._extra_lock = asyncio.Lock()
+        # symbol -> (index of the replayed day's first bar, the bars before
+        # it without stray prints): a clock tick trims only its own day.
+        self._settled: dict[str, tuple[int, list]] = {}
         avg_vol_by_date = trailing_avg_daily_volume(daily_bars_by_symbol)
         prev_close_by_date = previous_closes(daily_bars_by_symbol)
         rows_by_ts, _exit_price, _session_bars = build_rows_by_timestamp(
@@ -230,8 +234,11 @@ class ReplayEngine:
     def bars_up_to(self, symbol: str, as_of: datetime) -> list:
         """This symbol's 5-minute bars from the start of the fetched range
         through `as_of` (inclusive) -- what the replay chart draws, so it
-        never shows a bar the replayed clock hasn't reached yet. Returns
-        the raw fetched bars (Alpaca's own Bar objects, not _IntradayRow):
+        never shows a bar the replayed clock hasn't reached yet. Stray
+        prints outside the regular session are trimmed (see stray_prints),
+        after the cut: a wick is judged by the closes known at `as_of`.
+        Returns the fetched bars (Alpaca's own Bar objects, or trimmed ones
+        with the same fields, not _IntradayRow):
         routers/replay.py serializes them with the exact _bar_to_dict
         routers/symbols.py's live bars endpoint already uses, so the
         frontend's chart needs zero changes to render a replayed candle
@@ -244,7 +251,13 @@ class ReplayEngine:
         # already used against self.timestamps elsewhere in this class.
         times = [b.timestamp for b in bars]
         idx = bisect_right(times, as_of)
-        return bars[:idx]
+        midnight = datetime.combine(as_of.astimezone(ET).date(), time(0), tzinfo=ET)
+        first = min(bisect_left(times, midnight), idx)
+        settled = self._settled.get(symbol)
+        if settled is None or settled[0] != first:
+            settled = (first, without_strays(bars[:first]))
+            self._settled[symbol] = settled
+        return settled[1] + without_strays(bars[first:idx])
 
 
 async def load_replay_engine(

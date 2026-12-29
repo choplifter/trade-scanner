@@ -21,20 +21,8 @@ open and yesterday ended yesterday -- so neither leaks the future into a
 session being replayed.
 """
 
-from statistics import median
-
+from app.market_data import stray_prints
 from app.services.market_clock import ET, PREMARKET_START, trading_hours_for
-
-
-# A premarket wick reaching further than this past the closes around it is a
-# stray print, not a price: so many typical 5-minute ranges of that morning,
-# and at least this share of the price. The feed carries trades reported at
-# an older price (yesterday's close, a crossing price), most days just after
-# 04:00 and again around 08:00-08:35. QQQ, 2026-11-19: 660.00 at 08:33, in a
-# premarket that otherwise never traded below 670.21.
-_STRAY_RANGES = 4.0
-_STRAY_MIN_SHARE = 0.0015
-_PREMARKET_BUCKET_SECONDS = 300
 
 
 def _et_date(bar):
@@ -62,7 +50,7 @@ def premarket_range(bars: list, session_date) -> tuple[float | None, float | Non
     The overnight session before 04:00 does not count: the SIP feed carries
     its prints, and they put the high or low off TradingView's on most names.
 
-    Stray prints do not count either (see _range_without_strays).
+    Stray prints do not count either (see stray_prints).
 
     The open comes from the calendar rather than a literal 09:30 so a half
     day is measured against its own bell.
@@ -81,35 +69,7 @@ def premarket_range(bars: list, session_date) -> tuple[float | None, float | Non
     ]
     if not session:
         return None, None
-    return _range_without_strays(session)
-
-
-def _range_without_strays(bars: list) -> tuple[float, float]:
-    """High and low of `bars` (chronological), a stray wick counted only as
-    far as the closes of its own and the neighbouring candles.
-
-    Measured on 5-minute candles whatever the bars are: a replay has only
-    those, and the live chart's minutes must give the same line. A minute can
-    also close on a stray print, which five of them rarely do. A real move is
-    kept: price stays there, so the closes follow it.
-    """
-    candles: list[list[float]] = []  # bucket, high, low, close
-    for bar in bars:
-        bucket = bar.timestamp.timestamp() // _PREMARKET_BUCKET_SECONDS
-        if candles and candles[-1][0] == bucket:
-            last = candles[-1]
-            candles[-1] = [bucket, max(last[1], bar.high), min(last[2], bar.low), bar.close]
-        else:
-            candles.append([bucket, bar.high, bar.low, bar.close])
-
-    typical = median([h - l for _, h, l, _ in candles if h > l] or [0.0])
-    highs, lows = [], []
-    for i, (_, high, low, close) in enumerate(candles):
-        closes = [c[3] for c in candles[max(0, i - 1) : i + 2]]
-        allowed = max(_STRAY_RANGES * typical, _STRAY_MIN_SHARE * close)
-        highs.append(max(closes) if high - max(closes) > allowed else high)
-        lows.append(min(closes) if min(closes) - low > allowed else low)
-    return max(highs), min(lows)
+    return stray_prints.price_range(session)
 
 
 def _prior_session(bars: list, session_date) -> list:

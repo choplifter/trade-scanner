@@ -1,7 +1,10 @@
 import asyncio
 import logging
+from collections import deque
 
 from app.alpaca.client import AlpacaClients
+from app.market_data.bars import cached_minutes
+from app.market_data.stray_prints import without_strays
 from app.market_data.vwap import SessionVwapState
 from app.ws.connection_manager import ConnectionManager
 
@@ -26,6 +29,8 @@ TRADE_PRICE_EXCLUDED_CONDITIONS = frozenset("B W 4 7 9 C G H I M N P Q R U V Z".
 # browser's render loop for no visible gain. Four updates a second is
 # TradingView-like motion on the forming candle.
 TRADE_FLUSH_INTERVAL_SECONDS = 0.25
+# Streamed minutes kept per symbol to tell a stray print by.
+_RECENT_BARS = 360
 
 
 class StreamManager:
@@ -45,6 +50,8 @@ class StreamManager:
         # second trade in the same window doesn't schedule a second flush.
         self._pending_trades: dict[str, dict] = {}
         self._flush_tasks: dict[str, asyncio.Task] = {}
+        # The streamed bars of each symbol, newest last (see _trimmed).
+        self._recent_bars: dict[str, deque] = {}
 
     def get_or_create_vwap_state(self, symbol: str) -> SessionVwapState:
         return self._vwap_states.setdefault(symbol, SessionVwapState(symbol=symbol))
@@ -86,6 +93,7 @@ class StreamManager:
         if count <= 1:
             self._ref_counts.pop(symbol, None)
             self._vwap_states.pop(symbol, None)
+            self._recent_bars.pop(symbol, None)
             await asyncio.to_thread(self.clients.stream.unsubscribe_bars, symbol)
             await asyncio.to_thread(self.clients.stream.unsubscribe_trades, symbol)
             self._pending_trades.pop(symbol, None)
@@ -96,7 +104,18 @@ class StreamManager:
         else:
             self._ref_counts[symbol] = count - 1
 
+    def _trimmed(self, bar):
+        """`bar` without stray prints, judged by the minutes before it: the
+        ones the chart was loaded with, then those streamed since."""
+        recent = self._recent_bars.setdefault(bar.symbol, deque(maxlen=_RECENT_BARS))
+        recent.append(bar)
+        loaded = [
+            b for b in cached_minutes(bar.symbol, self.clients.feed) if b.timestamp < recent[0].timestamp
+        ]
+        return without_strays(loaded + list(recent))[-1]
+
     async def _on_bar(self, bar) -> None:
+        bar = self._trimmed(bar)
         vwap_state = self.get_or_create_vwap_state(bar.symbol)
         vwap = vwap_state.update(
             timestamp=bar.timestamp,

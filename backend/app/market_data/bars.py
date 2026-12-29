@@ -8,6 +8,7 @@ from alpaca.data.requests import OptionBarsRequest, StockBarsRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 from app.alpaca.client import AlpacaClients
+from app.market_data.stray_prints import without_strays
 from app.services.market_clock import ET, PREMARKET_START, _NYSE, sessions_between
 
 # Timeframes beyond 1-minute intraday are fetched at their native Alpaca
@@ -110,7 +111,8 @@ class _MinuteEntry:
     start: datetime
     full_at: float  # when the whole window was last fetched
     fetched_at: float  # when its newest bars were
-    bars: list
+    bars: list  # as the feed sent them
+    trimmed: list  # without stray prints: what callers get
 
 
 # The chart's default minute window, per (symbol, feed). Ten sessions of a
@@ -127,6 +129,8 @@ _MINUTE_FRESH_SECONDS = 2.0
 _MINUTE_OVERLAP = timedelta(minutes=15)
 # Corrections older than the overlap are picked up by a full re-read.
 _MINUTE_FULL_REFRESH_SECONDS = 1800.0
+# One stretch of extended hours fits: 04:00 to the bell is 330 minutes.
+_STREAM_CONTEXT_BARS = 360
 
 
 async def _fetch_minute_bars(clients: AlpacaClients, symbol: str, start: datetime) -> list:
@@ -148,21 +152,34 @@ async def _cached_minute_window(clients: AlpacaClients, symbol: str) -> list:
     now = time.monotonic()
     if entry is not None and entry.start == start and entry.bars and now - entry.full_at < _MINUTE_FULL_REFRESH_SECONDS:
         if now - entry.fetched_at < _MINUTE_FRESH_SECONDS:
-            return entry.bars
+            return entry.trimmed
         since = max(start, entry.bars[-1].timestamp - _MINUTE_OVERLAP)
         newest = await _fetch_minute_bars(clients, symbol, since)
         # A new list, never an edit of the old one: an earlier caller may
         # still be reading it.
         bars = [b for b in entry.bars if b.timestamp < since] + newest if newest else entry.bars
-        _minute_cache[key] = _MinuteEntry(start, entry.full_at, time.monotonic(), bars)
-        return bars
+        # Only the days re-read can change; the trimming goes day by day.
+        midnight = datetime.combine(since.astimezone(ET).date(), dt_time(0), tzinfo=ET)
+        trimmed = [b for b in entry.trimmed if b.timestamp < midnight] + without_strays(
+            [b for b in bars if b.timestamp >= midnight]
+        )
+        _minute_cache[key] = _MinuteEntry(start, entry.full_at, time.monotonic(), bars, trimmed)
+        return trimmed
 
     bars = await _fetch_minute_bars(clients, symbol, start)
     if key not in _minute_cache and len(_minute_cache) >= _MINUTE_MAX_ENTRIES:
         del _minute_cache[min(_minute_cache, key=lambda k: _minute_cache[k].fetched_at)]
     fetched = time.monotonic()
-    _minute_cache[key] = _MinuteEntry(start, fetched, fetched, bars)
-    return bars
+    trimmed = await asyncio.to_thread(without_strays, bars)
+    _minute_cache[key] = _MinuteEntry(start, fetched, fetched, bars, trimmed)
+    return trimmed
+
+
+def cached_minutes(symbol: str, feed) -> list:
+    """The newest minutes a chart load left in the cache, as the feed sent
+    them, for the stream to judge its next bar by. Fetches nothing."""
+    entry = _minute_cache.get((symbol, feed))
+    return entry.bars[-_STREAM_CONTEXT_BARS:] if entry is not None else []
 
 
 async def get_intraday_minute_bars(clients: AlpacaClients, symbol: str, start: datetime | None = None) -> list:
@@ -174,11 +191,13 @@ async def get_intraday_minute_bars(clients: AlpacaClients, symbol: str, start: d
     `around` query param, used when a Dash backtest pick's chart needs to
     show a moment further back than the default window covers).
 
+    Stray prints outside the regular session are trimmed (see stray_prints).
+
     The default window is cached: a repeat load fetches only the newest
     bars. The list returned is shared -- read it, do not change it.
     """
     if start is not None:
-        return await _fetch_minute_bars(clients, symbol, start)
+        return await asyncio.to_thread(without_strays, await _fetch_minute_bars(clients, symbol, start))
     return await _shared_fetch(
         ("1Min", symbol, clients.feed), lambda: _cached_minute_window(clients, symbol)
     )
