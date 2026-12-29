@@ -30,6 +30,7 @@ import { useReplayIndicators } from "../../hooks/useReplayIndicators";
 import { useReplaySession } from "../../hooks/useReplaySession";
 import { exitsForPosition, num } from "../../types/trading";
 import { aggregateBars, TIMEFRAME_OPTIONS } from "../../utils/aggregateBars";
+import { withLiveCandles } from "../../utils/liveCandles";
 import { PREMIUM_LEVEL_NAMES, usePremiumLevels, usePremiumSeries } from "../../hooks/usePremiumLevels";
 import { formatPrice, newsAge } from "../../utils/format";
 import { CandleChart, POSITION_ENTRY_COLOR, positionStopColor, positionTargetColor, type OrderLevel } from "./CandleChart";
@@ -708,6 +709,29 @@ export function ChartWidget({
     [symbolInfo.info, symbol],
   );
 
+  // An hour chart's newest candles, kept up by the minute feed. A premium
+  // chart polls its own.
+  const historicalBars = useMemo(
+    () =>
+      contract || option.kind !== "historical"
+        ? historical.bars
+        : withLiveCandles(historical.bars, intraday.bars, option.alpacaTimeframe ?? "", extendedCandles),
+    [historical.bars, intraday.bars, contract, option, extendedCandles],
+  );
+  const historicalVwap = useMemo(
+    () => (historicalBars === historical.bars ? historical.vwap : historicalBars.map(() => null)),
+    [historicalBars, historical.bars, historical.vwap],
+  );
+  // Its own memo: a new list has CandleChart redraw every price line, and
+  // the candles above change with every trade.
+  const historicalIndicators = useMemo(
+    () =>
+      historical.indicators.filter(
+        (i) => i.kind === "level" || i.kind === "series" || i.kind === "oscillator" || i.kind === "marker",
+      ),
+    [historical.indicators],
+  );
+
   const aggregated = useMemo(() => {
     if (option.kind === "intraday") {
       if (usingReplayBars) {
@@ -752,13 +776,10 @@ export function ChartWidget({
     // server-side by their MAX_TIMEFRAME. Markers come through too: the chart
     // pins each to the candle containing its moment (see CandleChart), so a
     // release or an entry lands on the right hour or day.
-    return {
-      bars: historical.bars,
-      vwap: historical.vwap,
-      indicators: historical.indicators.filter(
-        (i) => i.kind === "level" || i.kind === "series" || i.kind === "oscillator" || i.kind === "marker",
-      ),
-    };
+    //
+    // aggregateBars at one minute leaves the candles alone and works out
+    // the lines with a formula (Bollinger, RSI) from them, live one included.
+    return aggregateBars(historicalBars, historicalVwap, 1, historicalIndicators);
   }, [
     option,
     usingReplayBars,
@@ -773,9 +794,9 @@ export function ChartWidget({
     intraday.indicators,
     contract,
     premium.vwap,
-    historical.bars,
-    historical.vwap,
-    historical.indicators,
+    historicalBars,
+    historicalVwap,
+    historicalIndicators,
   ]);
 
   // Markers that are a rule over an outside series (the 10-year's sharp

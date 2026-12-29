@@ -12,8 +12,8 @@ export interface TimeframeOption {
    * session-anchored VWAP overlay.
    * "historical": fetched at native resolution from the backend over a
    * lookback long enough to fill the chart; no VWAP (it's not a
-   * same-session concept once a bar spans more than one session), no live
-   * updates.
+   * same-session concept once a bar spans more than one session). 1h and 4h
+   * follow the minute feed (utils/liveCandles), longer ones do not.
    */
   kind: "intraday" | "historical";
   minutes?: number;

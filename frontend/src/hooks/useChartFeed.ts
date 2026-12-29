@@ -5,6 +5,7 @@ import { chartSocket } from "../api/ws";
 import type { Bar, ChartQuoteMessage, IndicatorResult } from "../types/alpaca";
 import { failedIndicators } from "../utils/failedIndicators";
 import { parseOcc } from "../utils/occ";
+import { useLevelsHour } from "./useLevelsHour";
 import { useStrategySettingsNonce } from "./useStrategySettingsNonce";
 
 export interface ChartFeedState {
@@ -18,7 +19,7 @@ export interface ChartFeedState {
   vwapPremarket: (number | null)[];
   /** From a REST fetch of their own, landing shortly after the bars -- not
    * refreshed per live WS tick, since these (premarket/weekly/monthly range)
-   * don't change bar to bar. */
+   * don't change bar to bar, but once an hour (utils/levelsHour). */
   indicators: IndicatorResult[];
   /** The newest bid/ask, option contracts only (from the option stream). */
   quote: ChartQuoteMessage | null;
@@ -57,6 +58,8 @@ export function useChartFeed(symbol: string | null, withIndicators = true): Char
   // Signal settings (opening-range length, strategy switches) shape the
   // indicators; a change fetches those again and leaves the candles alone.
   const settingsNonce = useStrategySettingsNonce();
+  const hour = useLevelsHour();
+  const indicatorsHour = useRef(hour);
 
   useEffect(() => {
     if (!symbol) {
@@ -220,6 +223,8 @@ export function useChartFeed(symbol: string | null, withIndicators = true): Char
   // After the effect above on purpose: on a symbol change that one empties
   // the state first. A contract has no indicators to ask for.
   useEffect(() => {
+    const hourly = indicatorsHour.current !== hour;
+    indicatorsHour.current = hour;
     if (!symbol || !withIndicators || parseOcc(symbol)) return;
     let cancelled = false;
     getSymbolBars(symbol, "1Min", undefined, "indicators")
@@ -227,12 +232,14 @@ export function useChartFeed(symbol: string | null, withIndicators = true): Char
         if (!cancelled) setState((s) => ({ ...s, indicators: res.indicators }));
       })
       .catch((err: unknown) => {
-        if (!cancelled) setState((s) => ({ ...s, indicators: [failedIndicators(err)] }));
+        // A failed hourly refresh keeps the levels already drawn.
+        if (!cancelled)
+          setState((s) => (hourly && s.indicators.length > 0 ? s : { ...s, indicators: [failedIndicators(err)] }));
       });
     return () => {
       cancelled = true;
     };
-  }, [symbol, withIndicators, settingsNonce]);
+  }, [symbol, withIndicators, settingsNonce, hour]);
 
   return state;
 }

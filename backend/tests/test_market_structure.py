@@ -9,6 +9,7 @@ what fix that, so both are pinned here.
 """
 
 from itertools import pairwise
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -463,3 +464,21 @@ def test_find_levels_reports_the_visit_count():
 
     assert found
     assert all(isinstance(visits, int) and visits >= 2 for _, visits in found)
+
+
+def test_the_forming_hour_does_not_change_the_levels():
+    """Charts loaded at different minutes of an hour have to agree."""
+    start = datetime(2026, 8, 3, tzinfo=timezone.utc)
+    bars = _zigzag_pairs(12)
+    for i, bar in enumerate(bars):
+        bar.timestamp = start + timedelta(hours=i)
+    now = bars[-1].timestamp + timedelta(hours=1, minutes=20)
+    spike = SimpleNamespace(**{**vars(bars[-1]), "timestamp": now - timedelta(minutes=20), "high": 150.0, "close": 149.0})
+
+    settled = ms.compute(build_context("X", [], [], [], "1Min", bars, as_of=now))
+    forming = ms.compute(build_context("X", [], [], [], "1Min", [*bars, spike], as_of=now))
+    later = ms.compute(build_context("X", [], [], [], "1Min", [*bars, spike], as_of=now + timedelta(hours=1)))
+
+    assert settled
+    assert forming == settled
+    assert later != settled

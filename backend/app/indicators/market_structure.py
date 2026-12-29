@@ -38,6 +38,10 @@ later stalls. The >= 3 visit floor is what keeps a single thin wick from
 becoming a level.
 """
 
+from datetime import timedelta
+
+import pandas as pd
+
 from app.market_data import levels
 
 NAME = "Market Structure"
@@ -137,6 +141,11 @@ def compute(ctx) -> dict:
     checked by eye, and a second copy would drift invisibly.
     """
     df = ctx.hourly_bars
+    if df.empty:
+        return {}
+    # Completed hours only: with the forming one in, two charts loaded twenty
+    # minutes apart could name and place the same symbol's levels differently.
+    df = df[pd.to_datetime(df["timestamp"], utc=True) + timedelta(hours=1) <= ctx.as_of]
     if df.empty:
         return {}
 
