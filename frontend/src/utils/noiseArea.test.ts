@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkOverdue, noiseNote, turnLabels, type NoiseSession } from "./noiseArea";
+import { checkOverdue, noiseNote, turnLabels, turnReason, type NoiseSession } from "./noiseArea";
 
 const HALF_HOUR = 1800;
 const OPEN = 1_765_204_200;
@@ -21,6 +21,19 @@ describe("noise area", () => {
       { t: 3, side: 0, price: 102.01 },
     ];
     expect(turnLabels(turns)).toEqual(["Long", "+1.00% → Short", "−1.00%"]);
+  });
+
+  it("gives the two prices a turn was decided on", () => {
+    const long = { t: 1, side: 1, price: 672.75, seen: 672.76, bound: 672.51 };
+    expect(turnReason(long)).toBe("672.76 > 672.51");
+    const flat = { t: 2, side: 0, price: 670, seen: 670.1, bound: 671, by_vwap: true };
+    expect(turnReason(flat, long)).toBe("670.10 ≤ VWAP 671.00");
+    expect(turnReason({ ...flat, by_vwap: false }, { ...long, side: -1 })).toBe("670.10 ≥ 671.00");
+    expect(turnReason({ ...long, seen: 672.512, bound: 672.5101 })).toBe("672.5120 > 672.5101");
+    expect(turnReason({ t: 3, side: 0, price: 1 }, long)).toBeNull();
+    const t = OPEN + HALF_HOUR;
+    const note = noiseNote({ sessions: [session({ checked: t, turns: [{ ...long, t }] })], asOf: t + 60 });
+    expect(note).toContain("(672.76 > 672.51) · next check");
   });
 
   it("says what the next check looks for", () => {

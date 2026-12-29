@@ -1,6 +1,18 @@
 import { perChartSwitch } from "./perChartSwitch";
 import { formatClock } from "./time";
 
+export interface NoiseTurn {
+  t: number;
+  side: number;
+  /** Filled at. */
+  price: number;
+  /** What decided it: the price at the check, the bound it was held against
+   * and whether that was the VWAP. Absent on the close at the bell. */
+  seen?: number;
+  bound?: number;
+  by_vwap?: boolean;
+}
+
 /** One session of the noise area rules, from the server
  * (backend app/scanners/noise_area_study.py, chart_view). Unix seconds. */
 export interface NoiseSession {
@@ -9,7 +21,7 @@ export interface NoiseSession {
   /** The zone at every full and half hour from 10:00 ET, known from the open. */
   steps: { t: number; lower: number; upper: number }[];
   /** Where the rules changed the position: 1 long, -1 short, 0 flat. */
-  turns: { t: number; side: number; price: number }[];
+  turns: NoiseTurn[];
   /** The last check decided so far. */
   checked: number | null;
 }
@@ -47,13 +59,27 @@ export function turnLabels(turns: NoiseSession["turns"]): string[] {
   });
 }
 
+/** "672.76 > 672.51": what a turn was decided on, seen from the side it
+ * opened or, going flat, the side it left. */
+export function turnReason(turn: NoiseTurn, before?: NoiseTurn): string | null {
+  if (turn.seen == null || turn.bound == null) return null;
+  const side = turn.side || before?.side || 1;
+  const sign = turn.side ? (side > 0 ? ">" : "<") : side > 0 ? "≤" : "≥";
+  // A hair apart: two digits would read as a price above itself.
+  const digits = turn.seen.toFixed(2) === turn.bound.toFixed(2) && turn.seen !== turn.bound ? 4 : 2;
+  return `${turn.seen.toFixed(digits)} ${sign} ${turn.by_vwap ? "VWAP " : ""}${turn.bound.toFixed(digits)}`;
+}
+
 /** Where the rules stand and what the next check looks for, while a session
  * is running. */
 export function noiseNote({ sessions, asOf }: NoiseArea): string | null {
   const last = sessions[sessions.length - 1];
   if (!last || asOf >= last.close) return null;
   const turn = last.turns[last.turns.length - 1];
-  const state = turn?.side ? `${NAMES[turn.side]} since ${formatClock(turn.t * 1000)}` : "Flat";
+  const reason = turn && turnReason(turn, last.turns[last.turns.length - 2]);
+  const state = turn
+    ? `${NAMES[turn.side] ?? "Flat"} since ${formatClock(turn.t * 1000)}${reason ? ` (${reason})` : ""}`
+    : "Flat";
   const next = last.steps.find((s) => s.t > (last.checked ?? 0) && s.t > asOf);
   if (!next) return `Noise Area: ${state} · ${turn?.side ? `out at the close, ${formatClock(last.close * 1000)}` : "no check left today"}`;
   const [low, high] = [next.lower.toFixed(2), next.upper.toFixed(2)];

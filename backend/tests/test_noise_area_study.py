@@ -105,6 +105,14 @@ def test_the_chart_sees_only_what_was_known():
     assert [t["side"] for t in chart_view(bars, at(12, 0))[-1]["turns"]] == [1, 0]
 
 
+def test_the_chart_says_what_decided_a_signal():
+    bars = history(session({time(10, 30): 103, time(12, 0): 100}))
+    entry, exit_ = chart_view(bars, datetime(2026, 12, 8, 12, 0, tzinfo=ET))[-1]["turns"]
+    assert entry["seen"] == 103 and entry["bound"] == pytest.approx(102.01) and not entry["by_vwap"]
+    # Out of the long: measured against the long's own bound, not the short's.
+    assert exit_["seen"] == 100 and exit_["bound"] >= 102.01 - 1e-9
+
+
 def test_the_chart_closes_at_the_bell_only_once_it_rang():
     bars = history(session({time(15, 30): 103}))
     at = lambda h, m: datetime(2026, 12, 8, h, m, tzinfo=ET)  # noqa: E731

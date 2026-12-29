@@ -91,6 +91,12 @@ def _bands(opened: float, prev_close: float, usual: dict[time, float]) -> dict[t
     return {at: (low * (1 - move), high * (1 + move)) for at, move in usual.items()}
 
 
+def _bound(side: int, band: tuple[float, float], vwap: float) -> float:
+    """What the price has to be beyond for the position on `side`."""
+    lower, upper = band
+    return max(upper, vwap) if side > 0 else min(lower, vwap)
+
+
 def _turns(checks: dict, bands: dict) -> list[tuple[time, int, int]]:
     """Each check that changed the position: when, the candle filled into and
     the new side (1 long, -1 short, 0 flat)."""
@@ -98,8 +104,7 @@ def _turns(checks: dict, bands: dict) -> list[tuple[time, int, int]]:
     for at, (i, price, vwap) in sorted(checks.items()):
         if at not in bands:
             continue
-        lower, upper = bands[at]
-        want = 1 if price > max(upper, vwap) else -1 if price < min(lower, vwap) else 0
+        want = 1 if price > _bound(1, bands[at], vwap) else -1 if price < _bound(-1, bands[at], vwap) else 0
         if want != side:
             out.append((at, i, want))
             side = want
@@ -165,14 +170,21 @@ def chart_view(bars: list, as_of: datetime) -> list[dict]:
                 lower, upper = bands[at.time()]
                 steps.append({"t": int(at.timestamp()), "lower": lower, "upper": upper})
             at += timedelta(minutes=30)
-        turns = [
-            {
+        turns, before = [], 0
+        for at, i, side in _turns(checks[d], bands):
+            _, seen, vwap = checks[d][at]
+            # What decided it: the new side's bound, or the one the position
+            # fell back behind.
+            bound = _bound(side or before, bands[at], vwap)
+            turns.append({
                 "t": int(datetime.combine(d, at, tzinfo=ET).timestamp()),
                 "side": side,
                 "price": own[i].open if i < len(own) else own[-1].close,
-            }
-            for at, i, side in _turns(checks[d], bands)
-        ]
+                "seen": seen,
+                "bound": bound,
+                "by_vwap": bound == vwap,
+            })
+            before = side
         if turns and turns[-1]["side"] and own[-1].timestamp + BAR >= closed:
             turns.append({"t": int(closed.timestamp()), "side": 0, "price": own[-1].close})
         checked = [int(datetime.combine(d, at, tzinfo=ET).timestamp()) for at in checks[d]]

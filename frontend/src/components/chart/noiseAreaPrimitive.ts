@@ -17,6 +17,7 @@ type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 const VIOLET = { light: "109, 40, 217", dark: "167, 139, 250" };
 const GAP = 9;
+const CHECK_EVERY = 1800;
 
 /**
  * Where a moment lies on the bars, in bars: the candle that begins then has
@@ -54,6 +55,14 @@ interface Leg {
   color: string;
 }
 
+/** The bound a signal was decided on, along the stretch it stood for. */
+interface Bound {
+  x1: number;
+  x2: number;
+  y: number;
+  color: string;
+}
+
 interface Mark {
   x: number;
   y: number;
@@ -65,7 +74,7 @@ interface Mark {
 /**
  * The noise area (utils/noiseArea.ts): each stretch up to a check shaded
  * between the bounds that check will use, the trades of the rules from entry
- * to exit, and the state with the next check's prices at the top.
+ * to exit, the bound that decided each of them, and the state with the next check's prices at the top.
  */
 export class NoiseAreaPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApiBase<Time> | null = null;
@@ -76,6 +85,7 @@ export class NoiseAreaPrimitive implements ISeriesPrimitive<Time> {
   private boxes: Box[] = [];
   private legs: Leg[] = [];
   private marks: Mark[] = [];
+  private bounds: Bound[] = [];
 
   private readonly zoneView: IPrimitivePaneView = {
     zOrder: () => "bottom",
@@ -107,6 +117,7 @@ export class NoiseAreaPrimitive implements ISeriesPrimitive<Time> {
     this.boxes = [];
     this.legs = [];
     this.marks = [];
+    this.bounds = [];
     const { chart, series, data } = this;
     if (!chart || !series || !data) return;
     const { area, times, lastPrice } = data;
@@ -138,11 +149,14 @@ export class NoiseAreaPrimitive implements ISeriesPrimitive<Time> {
         const next = s.turns[i + 1];
         const side = turn.side || before?.side || 1;
         const won = before?.side ? (turn.price - before.price) * before.side >= 0 : true;
+        const color = turn.side ? (turn.side > 0 ? LUX_TEAL : LUX_RED) : won ? LUX_TEAL : LUX_RED;
+        const bound = turn.bound == null ? null : y(turn.bound);
+        if (bound !== null) this.bounds.push({ x1: x(turn.t - CHECK_EVERY), x2: x(turn.t), y: bound, color });
         this.marks.push({
           x: x(turn.t),
           y: y1,
           text: labels[i],
-          color: turn.side ? (turn.side > 0 ? LUX_TEAL : LUX_RED) : won ? LUX_TEAL : LUX_RED,
+          color,
           // A long is named under its entry and over its exit.
           above: turn.side ? side < 0 : side > 0,
         });
@@ -192,6 +206,14 @@ export class NoiseAreaPrimitive implements ISeriesPrimitive<Time> {
     const note = noiseNote(data.area);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       ctx.save();
+      ctx.lineWidth = 4;
+      for (const b of this.bounds) {
+        ctx.strokeStyle = b.color;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y);
+        ctx.lineTo(b.x2, b.y);
+        ctx.stroke();
+      }
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 4]);
       for (const l of this.legs) {
