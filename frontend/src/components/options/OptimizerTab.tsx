@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { NATENBERG, withBook } from "./bookRefs";
 
 import { getChain } from "../../api/options";
+import { getReplaySession } from "../../api/replayMode";
+import { getTradingMode } from "../../api/tradingMode";
 import type { OptimizerState } from "../../hooks/useOptionsOptimizer";
 import {
   STRATEGY_GROUPS,
@@ -219,14 +221,16 @@ function pricable(e: ExpiryInfo): boolean {
   return e.dte === 0 && hoursToCloseEt() > 0;
 }
 
-/** Hours from now to today's 16:00 ET close; 0 once it is past. */
+/** Hours from now -- in a replay the replayed moment -- to that day's
+ * 16:00 ET close; 0 once it is past. */
 function hoursToCloseEt(): number {
+  const replay = getTradingMode() === "simulation" ? getReplaySession() : null;
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
     hour: "numeric",
     minute: "numeric",
     hourCycle: "h23",
-  }).formatToParts(new Date());
+  }).formatToParts(replay ? new Date(replay.as_of) : new Date());
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "24");
   const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
   return Math.max(0, 16 - hour - minute / 60);

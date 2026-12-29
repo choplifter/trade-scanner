@@ -18,7 +18,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.ai.options_suggest import suggest_options_ideas
-from app.options.optimize import OptimizeRequest, optimize_structures
+from app.options.optimize import OptimizeRequest, compare_horizons, optimize_structures
 from app.auth.dependency import get_current_user
 from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate, TriggerMove
 from app.options.occ import try_parse_occ
@@ -341,6 +341,34 @@ async def suggest_idea(body: IdeaRequest, request: Request, user: dict = Depends
         raise HTTPException(status_code=502, detail="Failed to generate an options idea")
 
 
+def _earnings_calendar(request: Request, replaying: bool):
+    """None in a replay: the calendar knows the next report from today, not
+    from the replayed day, and would call a replayed horizon free of one."""
+    return None if replaying else getattr(request.app.state, "earnings_calendar", None)
+
+
+@router.post("/optimize/horizons")
+async def optimize_horizons(body: OptimizeRequest, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """The optimizer across several horizons -- see routers/trading_options.py."""
+    replaying = await _replay_seam(request, user["id"]) is not None
+    service = await _service(request, user)
+    try:
+        return await compare_horizons(
+            service,
+            body.underlying,
+            body,
+            now=service.source.now(),
+            earnings_calendar=_earnings_calendar(request, replaying),
+        )
+    except TradingError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Sim options horizon comparison failed for %s", body.underlying)
+        raise HTTPException(status_code=502, detail="Failed to compare horizons")
+
+
 @router.post("/optimize")
 async def optimize(body: OptimizeRequest, request: Request, user: dict = Depends(get_current_user)) -> dict:
     """The optimizer over the simulated book -- see routers/trading_options.py.
@@ -352,7 +380,8 @@ async def optimize(body: OptimizeRequest, request: Request, user: dict = Depends
     of it -- and the response says so in `warnings`.
     """
     warnings: list[str] = []
-    if await _replay_seam(request, user["id"]) is not None:
+    replaying = await _replay_seam(request, user["id"]) is not None
+    if replaying:
         warnings.append(
             "Replay chain: bid/ask are derived from each contract's last print and the implied volatility "
             "is solved back out of it -- the ranking is only as good as those prints."
@@ -363,8 +392,11 @@ async def optimize(body: OptimizeRequest, request: Request, user: dict = Depends
             service,
             body.underlying,
             body,
+            # The replayed moment, not the wall clock: against that every
+            # replayed expiry has long settled.
+            now=service.source.now(),
             warnings=warnings,
-            earnings_calendar=getattr(request.app.state, "earnings_calendar", None),
+            earnings_calendar=_earnings_calendar(request, replaying),
         )
     except TradingError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc

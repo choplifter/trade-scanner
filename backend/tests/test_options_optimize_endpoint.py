@@ -9,8 +9,10 @@ replayed chain is instead of refusing.
 """
 
 import asyncio
+import sys
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -72,6 +74,8 @@ class _Service:
         self.previewed: list = []
         self.account_calls = 0
         self.chain_calls: list = []
+        # What the simulated service prices by: the replay clock, or now.
+        self.source = SimpleNamespace(now=lambda: NOW)
 
     async def spot(self, underlying):
         return self._spot
@@ -341,6 +345,40 @@ def test_the_sim_endpoint_runs_during_a_replay_and_says_what_the_chain_is(sim_ap
         json={"underlying": "x", "target_low": 104, "horizon_expiry": NEAR.isoformat()},
     )
     assert resp.status_code == 200 and resp.json()["warnings"] == []
+
+
+def test_a_replayed_day_long_past_is_optimized_by_the_replay_clock(sim_api, monkeypatch):
+    """By the wall clock every one of its expiries has settled."""
+    app, _, seam = sim_api
+    day = date(2025, 10, 14)
+    expiries = (date(2025, 10, 20), date(2025, 10, 28))
+    here = sys.modules[__name__]
+    monkeypatch.setattr(here, "TODAY", day)
+    monkeypatch.setattr(here, "NOW", datetime.combine(day, time(14, 0), tzinfo=timezone.utc))
+    from app.routers import trading_sim_options
+
+    service = _Service(expiries=expiries)
+
+    async def _fake_service(request, user):
+        return service
+
+    monkeypatch.setattr(trading_sim_options, "_service", _fake_service)
+    seam["value"] = (object(), NOW)
+    client = TestClient(app)
+    resp = client.post(
+        "/api/trading/sim/options/optimize",
+        json={"underlying": "x", "target_low": 96, "horizon_expiry": expiries[0].isoformat()},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["results"] and resp.json()["as_of"].startswith("2025-10-14")
+
+    resp = client.post(
+        "/api/trading/sim/options/optimize/horizons",
+        json={"underlying": "x", "target_moves": -1, "horizon_expiry": expiries[0].isoformat(), "sweep_dtes": [7, 14]},
+    )
+    assert resp.status_code == 200, resp.text
+    runs = resp.json()["runs"]
+    assert [r["dte"] for r in runs] == [6, 14] and all(r.get("best") for r in runs)
 
 
 def test_results_carry_chance_implied_move_and_honour_the_slider():
