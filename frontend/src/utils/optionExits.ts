@@ -63,3 +63,49 @@ export function startingExits(spot: number, iv: number | null): { below: number;
   const step = Math.min(quarter, spot * 0.2);
   return { below: Math.round((spot - step) * 100) / 100, above: Math.round((spot + step) * 100) / 100 };
 }
+
+/** The stop's and the target's side of the price; null when the position has
+ * no such pair (an iron condor has a stop on each side). */
+export function exitSides(payoff: Payoff | null): { stop: ExitField; target: ExitField } | null {
+  const below = sideRole(payoff, "close_below");
+  const above = sideRole(payoff, "close_above");
+  if (below === "stop" && above === "target") return { stop: "close_below", target: "close_above" };
+  if (below === "target" && above === "stop") return { stop: "close_above", target: "close_below" };
+  return null;
+}
+
+/** Estimated gain at the target per dollar lost at the stop. */
+export function exitRatio(payoff: Payoff | null, stop: number, target: number): number | null {
+  const loss = exitAt(payoff, stop)?.pl;
+  const gain = exitAt(payoff, target)?.pl;
+  return loss == null || gain == null || loss >= 0 ? null : gain / -loss;
+}
+
+/** The price where the position gains `ratio` times what it loses at `stop`
+ * -- in money, not in distance: an option's price does not move in step with
+ * the underlying's. `price` is null when it never gains that much (a credit
+ * spread keeps its credit at best); null altogether without a loss at the
+ * stop to measure by. */
+export function targetForRatio(
+  payoff: Payoff | null,
+  targetField: ExitField,
+  stop: number,
+  ratio: number,
+): { price: number | null } | null {
+  const loss = exitAt(payoff, stop)?.pl;
+  if (!payoff || loss == null || loss >= 0) return null;
+  const wanted = -loss * ratio;
+  const dir = targetField === "close_above" ? 1 : -1;
+  const gains = (move: number) => (exitAt(payoff, payoff.spot * (1 + dir * move))?.pl ?? -Infinity) >= wanted;
+  const STEP = 0.0025;
+  let far = STEP;
+  while (far <= 0.5 && !gains(far)) far += STEP;
+  if (far > 0.5) return { price: null };
+  let near = far - STEP;
+  for (let i = 0; i < 20; i++) {
+    const mid = (near + far) / 2;
+    if (gains(mid)) far = mid;
+    else near = mid;
+  }
+  return { price: Math.round(payoff.spot * (1 + dir * far) * 100) / 100 };
+}

@@ -6,6 +6,7 @@ import { useTradingContext } from "../../context/TradingContext";
 import { Modal } from "../common/Modal";
 import { LiveConfirmField } from "./LiveConfirmField";
 import { exitsForPosition, num } from "../../types/trading";
+import { DEFAULT_RATIO, RatioSelect } from "./RatioSelect";
 import type {
   Account,
   EntryOrderType,
@@ -118,10 +119,9 @@ const BREAKOUT_STOP_OFFSET_PCT = 0.08;
  * not actually usable as a default here; 6% clears it with real margin --
  * 5% only cleared it by a single point, too thin against the floor itself
  * moving slightly (price/equity aren't identical between suggestion and
- * fire). SUGGESTED_RR (2:1) is DAS scripts #9/#10's own reward:risk ratio
+ * fire). DEFAULT_RATIO (2:1, see RatioSelect) is DAS scripts #9/#10's own reward:risk ratio
  * and has no such constraint -- the target isn't what the ceiling checks. */
 const SUGGESTED_STOP_PCT = 0.06;
-const SUGGESTED_RR = 2;
 /** Limit/Trigger auto-suggestion, see the effect that uses these.
  * SUGGESTED_LIMIT_OFFSET is stop-limit's cap only -- a small fixed buffer
  * beyond its own trigger (DAS's Ask+/Bid-$0.05 convention, where scale
@@ -216,6 +216,8 @@ export function OrderTicket({
   const [stopPrice, setStopPrice] = useState("");
   const [riskPct, setRiskPct] = useState(String(defaultRiskPct));
   const [takeProfit, setTakeProfit] = useState("");
+  // Reward : risk the suggested target follows the stop at.
+  const [ratio, setRatio] = useState(DEFAULT_RATIO);
   // null means "whatever the server derives from the ticket" -- a protected
   // ticket defaults to gtc so its legs outlive the close. Clicking either
   // button pins the choice instead.
@@ -304,24 +306,38 @@ export function OrderTicket({
     setStopPrice(roundToCent(suggested).toFixed(2));
   }, [suggestionReference, side, stopManuallyEdited]);
 
-  // Target: SUGGESTED_RR times the *actual* stop distance (whichever value
+  // What the target is measured from: the price this order gets in at.
+  const ratioEntry =
+    (NEEDS_LIMIT.has(orderType)
+      ? numberOrUndefined(limitPrice)
+      : NEEDS_TRIGGER.has(orderType)
+        ? numberOrUndefined(triggerPrice)
+        : undefined) ?? suggestionReference;
+
+  // Target: the ratio times the *actual* stop distance (whichever value
   // is in the Stop field right now, suggested or typed), not a second
   // independent percentage -- reward:risk is a ratio to the risk actually
   // being taken, so this recomputes whenever stopPrice changes, same as it
   // would if the user retyped the stop by hand.
   useEffect(() => {
-    if (takeProfitManuallyEdited || suggestionReference === null) return;
+    if (takeProfitManuallyEdited || ratioEntry === null) return;
     const stopValue = numberOrUndefined(stopPrice);
     if (stopValue === undefined) return;
-    const stopDistance = Math.abs(suggestionReference - stopValue);
+    const stopDistance = Math.abs(ratioEntry - stopValue);
     if (stopDistance <= 0) return;
     const suggested =
       side === "sell"
-        ? suggestionReference - SUGGESTED_RR * stopDistance
-        : suggestionReference + SUGGESTED_RR * stopDistance;
+        ? ratioEntry - ratio * stopDistance
+        : ratioEntry + ratio * stopDistance;
     if (suggested <= 0) return;
     setTakeProfit(roundToCent(suggested).toFixed(2));
-  }, [suggestionReference, side, stopPrice, takeProfitManuallyEdited]);
+  }, [ratioEntry, side, stopPrice, ratio, takeProfitManuallyEdited]);
+  const actualRatio = (() => {
+    const stop = numberOrUndefined(stopPrice);
+    const target = numberOrUndefined(takeProfit);
+    if (ratioEntry === null || stop === undefined || target === undefined || stop === ratioEntry) return null;
+    return (target - ratioEntry) / (ratioEntry - stop);
+  })();
 
   // Limit/Trigger: only relevant once the order type actually needs them
   // (NEEDS_LIMIT/NEEDS_TRIGGER, same sets ORDER_TYPES/the JSX below use), so
@@ -1087,6 +1103,19 @@ export function OrderTicket({
             }}
           />
         </label>
+        {/* Sized in shares the ticket sends no stop to measure by. */}
+        {sizingMode === "risk" && (
+          <RatioSelect
+            value={ratio}
+            own={takeProfitManuallyEdited}
+            actual={actualRatio}
+            title="The target's distance from the entry against the stop's. The target follows the stop at this ratio until you set it yourself; choose a ratio again to put it back."
+            onChange={(next) => {
+              setRatio(next);
+              setTakeProfitManuallyEdited(false);
+            }}
+          />
+        )}
       </div>
 
       {rejection && (

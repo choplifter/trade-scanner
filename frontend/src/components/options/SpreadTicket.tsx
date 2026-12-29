@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { OptionEventsResponse } from "../../types/options";
+import { DEFAULT_RATIO, RatioSelect } from "../trading/RatioSelect";
 import { KeyFigures, keyFigures } from "./KeyFigures";
 import { NATENBERG, withBook } from "./bookRefs";
 
@@ -8,10 +9,13 @@ import { previewSpread, submitSpread } from "../../api/options";
 import {
   exitAt,
   exitError,
+  exitRatio,
+  exitSides,
   exitTitle,
   roleLabel,
   sideRole,
   startingExits,
+  targetForRatio,
   type ExitField,
 } from "../../utils/optionExits";
 import { useReplaySession } from "../../hooks/useReplaySession";
@@ -482,7 +486,14 @@ export function SpreadTicket({
   const clientOrderIdRef = useRef<string | null>(null);
   const { setLevels, setExits: publishExits } = useSpreadLevelsContext();
   const [exits, setExits] = useState(NO_EXITS);
-  useEffect(() => setExits(NO_EXITS), [symbol]);
+  // The target follows the stop at this ratio until it is set by hand.
+  const [ratio, setRatio] = useState(DEFAULT_RATIO);
+  const [ownTarget, setOwnTarget] = useState(false);
+  const clearExits = () => {
+    setExits(NO_EXITS);
+    setOwnTarget(false);
+  };
+  useEffect(clearExits, [symbol]);
 
   const building = strategy === "custom";
   // A built package has no declared direction: what the legs come to is
@@ -600,10 +611,32 @@ export function SpreadTicket({
     (exitPrices.close_below != null
       ? exitError("close_below", exitPrices.close_below, exitPrices.close_above, spot)
       : null) ?? (exitPrices.close_above != null ? exitError("close_above", exitPrices.close_above, null, spot) : null);
+  const sides = exitSides(ticketPayoff);
+  const setExit = (field: ExitField, value: string) => {
+    setExits((cur) => ({ ...cur, [field]: value }));
+    if (sides?.target === field) setOwnTarget(true);
+  };
+  const stopAt = sides ? exitPrices[sides.stop] : null;
+  const targetAt = sides ? exitPrices[sides.target] : null;
+  const wanted = sides && stopAt != null && !ownTarget ? targetForRatio(ticketPayoff, sides.target, stopAt, ratio) : null;
+  const actualRatio = stopAt != null && targetAt != null ? exitRatio(ticketPayoff, stopAt, targetAt) : null;
+  const wantedValue = wanted?.price != null ? wanted.price.toFixed(2) : "";
+  const followedRef = useRef("");
+  useEffect(() => {
+    if (!exitsOffered || !sides || ownTarget) return;
+    // A repricing alone moves the target only once it is noticeably off, so
+    // the line does not twitch with every quote.
+    const asked = `${sides.target}|${exits[sides.stop]}|${ratio}`;
+    const near = actualRatio != null && Math.abs(actualRatio / ratio - 1) < 0.05;
+    if (asked === followedRef.current && near) return;
+    followedRef.current = asked;
+    setExits((cur) => (cur[sides.target] === wantedValue ? cur : { ...cur, [sides.target]: wantedValue }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exitsOffered, sides?.target, exits, ratio, ownTarget, wantedValue, actualRatio]);
   const dragExit = async (field: ExitField, dropped: number): Promise<string | null> => {
     const price = Math.round(dropped * 100) / 100;
     const refusal = exitError(field, price, exitPrices[field === "close_below" ? "close_above" : "close_below"], spot);
-    if (refusal === null) setExits((cur) => ({ ...cur, [field]: price.toFixed(2) }));
+    if (refusal === null) setExit(field, price.toFixed(2));
     return refusal;
   };
   const dragExitRef = useRef(dragExit);
@@ -680,7 +713,7 @@ export function SpreadTicket({
       );
       setRejection(null);
       setError(result.exits_error ?? null);
-      setExits(NO_EXITS);
+      clearExits();
       setConfirming(false);
       onSubmitted();
     } catch (err: unknown) {
@@ -1054,7 +1087,7 @@ export function SpreadTicket({
                 step={0.01}
                 value={exits[field]}
                 placeholder={`${symbol} price`}
-                onChange={(e) => setExits((cur) => ({ ...cur, [field]: e.target.value }))}
+                onChange={(e) => setExit(field, e.target.value)}
               />
               {exitPrices[field] != null && <ExitEstimate payoff={ticketPayoff} price={exitPrices[field]!} />}
             </label>
@@ -1064,7 +1097,7 @@ export function SpreadTicket({
               type="button"
               className="row-action"
               disabled={!spread}
-              title="Puts both lines on the chart, a quarter of a usual day's move either side of the price, for you to drag. A place to grab them, not a suggestion."
+              title="Puts the stop on the chart a quarter of a usual day's move from the price, the target at the chosen ratio to it, for you to drag. A place to grab them, not a suggestion."
               onClick={() => {
                 if (!spread) return;
                 const start = startingExits(spread.spot, spread.atm_iv ?? null);
@@ -1074,13 +1107,31 @@ export function SpreadTicket({
               Put on chart
             </button>
           ) : (
-            <button type="button" className="row-action" onClick={() => setExits(NO_EXITS)}>
+            <button type="button" className="row-action" onClick={clearExits}>
               Clear
             </button>
+          )}
+          {(sides || !spread) && (
+            <RatioSelect
+              value={ratio}
+              own={ownTarget}
+              actual={actualRatio}
+              title="Estimated gain at the target against the loss at the stop, in money. The target follows the stop at this ratio until you set it yourself; choose a ratio again to put it back."
+              onChange={(next) => {
+                setRatio(next);
+                setOwnTarget(false);
+              }}
+            />
           )}
         </div>
       )}
       {exitProblem && <p className="order-rejection">{exitProblem}</p>}
+      {exitsOffered && wanted && wanted.price === null && (
+        <p className="order-hint">
+          No target at {ratio}:1: this position cannot gain {ratio}× what it loses at that stop. Move the stop closer, choose a
+          smaller ratio or type a target.
+        </p>
+      )}
 
       {nakedRefused && (
         <p className="order-rejection">

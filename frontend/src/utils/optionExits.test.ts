@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Payoff } from "../types/options";
-import { exitAt, exitError, exitTitle, sideRole, startingExits } from "./optionExits";
+import { exitAt, exitError, exitRatio, exitSides, exitTitle, sideRole, startingExits, targetForRatio } from "./optionExits";
 
 const leg = (kind: "call" | "put", strike: number, side: "buy" | "sell") => ({
   kind, strike, side, ratio: 1, expiry: "2026-10-19", iv: 0.2, price: null,
@@ -28,6 +28,21 @@ describe("option exits on the underlying's price", () => {
     expect(exitTitle(put, "close_below", 700)).toMatch(/^Target ≤ ≈ \+\$\d+$/);
     expect(exitTitle(put, "close_above", 720)).toMatch(/^Stop ≥ ≈ −\$\d+$/);
     expect(exitTitle(null, "close_above", 720, " · after fill")).toBe("Exit ≥ · after fill");
+  });
+
+  it("places the target at the ratio in money, on the position's own side", () => {
+    expect(exitSides(put)).toEqual({ stop: "close_above", target: "close_below" });
+    const target = targetForRatio(put, "close_below", 715, 2)!.price!;
+    expect(target).toBeLessThan(710);
+    expect(exitRatio(put, 715, target)).toBeCloseTo(2, 1);
+    expect(targetForRatio(put, "close_below", 715, 3)!.price!).toBeLessThan(target);
+  });
+
+  it("says when a position cannot gain that much, or has no stop/target pair", () => {
+    const bullPut = payoff([leg("put", 705, "sell"), leg("put", 695, "buy")], -2);
+    expect(targetForRatio(bullPut, "close_above", 695, 2)).toEqual({ price: null });
+    expect(exitSides(condor)).toBeNull();
+    expect(targetForRatio(null, "close_above", 700, 2)).toBeNull();
   });
 
   it("refuses an exit that would fire at once, crossed ones and live", () => {
