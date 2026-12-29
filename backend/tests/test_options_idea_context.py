@@ -323,3 +323,25 @@ def test_gex_context_carries_the_walls_and_the_sample_behind_them():
 
 def test_gex_is_absent_rather_than_zero_when_there_is_no_reading():
     assert _gather(gex_cache=_GexCache(None)).payload["gex"] is None
+
+
+def test_an_untraded_replay_expiry_is_named_in_the_refusal():
+    from dataclasses import replace
+
+    from app.ai.options_context import _chain_block
+
+    none = {"bid": None, "ask": None, "mid": None}
+    chain = _chain(FAR)
+    rows = [replace(r, call=replace(r.call, **none), put=replace(r.put, **none)) for r in chain.rows]
+
+    class _Service:
+        feed = "replay"
+
+        async def chain(self, underlying, expiry):
+            return replace(chain, rows=rows, feed=self.feed)
+
+    with pytest.raises(OrderRejected, match="expiring 16 Oct had traded yet"):
+        asyncio.run(_chain_block(_Service(), "X", [FAR], TODAY))
+    _Service.feed = "opra"
+    with pytest.raises(OrderRejected, match="No tradable"):
+        asyncio.run(_chain_block(_Service(), "X", [FAR], TODAY))

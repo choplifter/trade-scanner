@@ -509,6 +509,7 @@ export function OptimizerTab({
   };
 
   const pickOutlook = (key: Outlook) => {
+    if (key !== outlook) optimizer.clear();
     setOutlook(key);
     setFamilies(new Set(OUTLOOK_STRATEGIES[key]));
     applyView(key);
@@ -594,7 +595,9 @@ export function OptimizerTab({
       widthPreference,
       avoidEarnings: !holdThroughEarnings,
     });
-    if (body) optimizer.run(body);
+    if (!body) return;
+    setShownRun(null);
+    optimizer.run(body);
   };
 
   /** The target as a count of implied moves, which is what makes horizons

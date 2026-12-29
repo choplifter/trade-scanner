@@ -162,6 +162,16 @@ async def _chain_block(
         }
         strikes_by_expiry[chain.expiry] = strikes
     if not rows_by_expiry:
+        quoted = any(q is not None and q.mid is not None for c in chains for r in c.rows for q in (r.call, r.put))
+        if chains and chains[0].feed == "replay" and not quoted:
+            # A replayed quote is the contract's last print, and an expiry
+            # weeks out may not have been traded, or listed, by then.
+            days = ", ".join(f"{c.expiry.day} {c.expiry:%b}" for c in chains)
+            raise OrderRejected(
+                f"At this point of the replay no {underlying} option expiring {days} had traded yet that day, so "
+                "there is no price for it. Pick another expiry; Fridays are usually traded earliest.",
+                field="horizon_expiry",
+            )
         raise OrderRejected(
             f"No tradable, two-sided strikes near the money for {underlying} right now.", field="underlying"
         )

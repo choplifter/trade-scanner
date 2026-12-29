@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { compareHorizons, optimizeStructures } from "../api/options";
+import { useReplaySession } from "./useReplaySession";
 import type { HorizonsResponse, OptimizeRequest, OptimizeResponse } from "../types/options";
 
 export interface OptimizerState {
@@ -19,6 +20,8 @@ export interface OptimizerState {
   comparison: HorizonsResponse | null;
   comparing: boolean;
   compare: (body: OptimizeRequest) => void;
+  /** Drops the answers on screen: they are for another question now. */
+  clear: () => void;
 }
 
 /**
@@ -43,6 +46,9 @@ export function useOptionsOptimizer(): OptimizerState {
     const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
+    // Not left standing should this run fail: a refused bearish run would
+    // show the bullish cards before it.
+    setResult(null);
     setRequest(body);
     optimizeStructures(body)
       .then((res) => {
@@ -76,5 +82,24 @@ export function useOptionsOptimizer(): OptimizerState {
       });
   }, []);
 
-  return { result, request, loading, error, run, comparison, comparing, compare };
+  const clear = useCallback(() => {
+    seqRef.current += 1;
+    compareSeqRef.current += 1;
+    setResult(null);
+    setComparison(null);
+    setError(null);
+    setLoading(false);
+    setComparing(false);
+  }, []);
+
+  // A replay moved to another day (or started, or ended): other prices.
+  const replayDay = useReplaySession()?.as_of.slice(0, 10) ?? null;
+  const dayRef = useRef(replayDay);
+  useEffect(() => {
+    if (dayRef.current === replayDay) return;
+    dayRef.current = replayDay;
+    clear();
+  }, [replayDay, clear]);
+
+  return { result, request, loading, error, run, comparison, comparing, compare, clear };
 }
