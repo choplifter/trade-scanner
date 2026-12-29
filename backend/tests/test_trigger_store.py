@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from app.options.models import CloseLeg, TriggerCreate, TriggerMove
-from app.options.trigger_store import ACTIVE, CANCELLED, FAILED, FIRED, ORPHANED, TriggerStore
+from app.options.trigger_store import ACTIVE, CANCELLED, FAILED, FIRED, ORPHANED, WAITING, TriggerStore
 from app.trading.errors import TradingError
 
 
@@ -133,3 +133,25 @@ def test_move_needs_an_active_trigger_that_has_the_bound(tmp_path):
         asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_above=9.0)))
     asyncio.run(store.mark_fired(t["id"], 6.5, "ord-1", on="premium"))
     assert asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_below=6.0))) is None
+
+
+def test_a_trigger_given_an_order_waits_until_it_is_activated(tmp_path):
+    store = _store(tmp_path)
+    t = asyncio.run(store.create(1, "sim", _body(close_above=760.0), order_id="o1"))
+    assert t["status"] == WAITING and t["order_id"] == "o1"
+    assert asyncio.run(store.all_active()) == []
+    assert [w["id"] for w in asyncio.run(store.all_waiting("sim"))] == [t["id"]]
+    # Movable while it waits, both bounds kept in order.
+    moved = asyncio.run(store.move(1, "sim", t["id"], TriggerMove(close_below=742.0)))
+    assert (moved["close_below"], moved["close_above"], moved["status"]) == (742.0, 760.0, WAITING)
+    with pytest.raises(TradingError):
+        asyncio.run(store.move(1, "sim", t["id"], TriggerMove(close_below=761.0)))
+    asyncio.run(store.activate(t["id"], 1, order_id=None))
+    assert [a["id"] for a in asyncio.run(store.all_active("sim"))] == [t["id"]]
+    # A late verdict on the order does not touch an armed trigger.
+    asyncio.run(store.drop_waiting(t["id"], "late"))
+    assert asyncio.run(store.get(1, "sim", t["id"]))["status"] == ACTIVE
+
+    gone = asyncio.run(store.create(1, "sim", _body(), order_id="o2"))
+    assert asyncio.run(store.cancel(1, gone["id"])) is True
+    assert asyncio.run(store.all_waiting()) == []

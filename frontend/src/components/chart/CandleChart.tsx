@@ -2267,7 +2267,10 @@ export function CandleChart({
   // position lines below -- an order appearing or filling must not rebuild
   // the position or indicator lines. Keyed on a string of the levels so a
   // poll tick that changes nothing does not tear the lines down.
-  const orderLevelsKey = (orderLevels ?? []).map((o) => `${o.side}:${o.price}:${o.title}:${o.color ?? ""}:${o.onDrag ? "drag" : ""}`).join("|");
+  // The titles apart: an estimate in one moves with the market, and swapping
+  // the lines for it would drop the one being dragged.
+  const orderTitlesKey = (orderLevels ?? []).map((o) => o.title).join("|");
+  const orderLevelsKey = (orderLevels ?? []).map((o) => `${o.side}:${o.price}:${o.color ?? ""}:${o.onDrag ? "drag" : ""}`).join("|");
   useEffect(() => {
     const priceSeries = priceSeriesRef.current;
     if (!priceSeries) return;
@@ -2292,6 +2295,10 @@ export function CandleChart({
     // a series swap disposes the lines with the old series.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderLevelsKey, chartType]);
+  useEffect(() => {
+    (orderLevels ?? []).forEach((level, i) => orderLinesRef.current[i]?.applyOptions({ title: level.title }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderTitlesKey]);
 
   useEffect(() => {
     const priceSeries = priceSeriesRef.current;

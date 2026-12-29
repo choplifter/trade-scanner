@@ -230,10 +230,10 @@ export function createTrigger(body: TriggerCreateRequest, confirm?: string): Pro
   return send<{ trigger: UnderlyingTrigger }>("POST", "/trading/options/triggers", body, confirm);
 }
 
-/** Re-price an armed trigger's premium bound in place. */
+/** Re-price a trigger's bound in place. */
 export function moveTrigger(
   id: string,
-  body: { premium_below?: number; premium_above?: number },
+  body: Partial<Pick<TriggerCreateRequest, "close_below" | "close_above" | "premium_below" | "premium_above">>,
 ): Promise<{ trigger: UnderlyingTrigger }> {
   return send<{ trigger: UnderlyingTrigger }>("PATCH", `/trading/options/triggers/${encodeURIComponent(id)}`, body);
 }

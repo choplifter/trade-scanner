@@ -314,6 +314,10 @@ export interface SpreadTicketRequest {
   /** A built package written against held shares (a collar, a protective
    * put): the shares cover a short call and appear in the risk chart. */
   with_shares?: boolean;
+  /** Close the position once the underlying trades at or beyond these;
+   * armed when the order fills. Not on the live account. */
+  exit_below?: number;
+  exit_above?: number;
 }
 
 export interface SpreadLeg {
@@ -489,7 +493,8 @@ export interface PayoffRequest {
   net_entry: number;
 }
 
-export type TriggerStatus = "active" | "fired" | "cancelled" | "failed" | "orphaned";
+/** "waiting": given with an opening order that has not filled yet. */
+export type TriggerStatus = "waiting" | "active" | "fired" | "cancelled" | "failed" | "orphaned";
 
 export interface UnderlyingTrigger {
   id: string;
@@ -514,6 +519,10 @@ export interface UnderlyingTrigger {
   fired_order_id: string | null;
   /** What fired_price refers to: "underlying" or "premium". */
   fired_on: "underlying" | "premium" | null;
+}
+
+export function isArmed(t: UnderlyingTrigger): boolean {
+  return t.status === "active" || t.status === "waiting";
 }
 
 export interface SpreadsResponse {
@@ -633,6 +642,8 @@ export function triggerBoundsLabel(t: {
 
 export interface OrderResponse {
   order: Order;
+  /** The order went out, its stop/target could not be armed. */
+  exits_error?: string | null;
 }
 
 

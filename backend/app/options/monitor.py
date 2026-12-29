@@ -12,6 +12,7 @@ not acted on at 07:00 against a market that is not open.
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
 from app.alpaca.client import AlpacaClients
 from app.core.config import Settings
@@ -31,6 +32,46 @@ logger = logging.getLogger(__name__)
 # rejected price) is parked as failed after this many ticks, not retried
 # every two seconds forever.
 MAX_ATTEMPTS = 3
+
+FILLED = "filled"
+# How long an order just sent may be missing from the broker's listing.
+UNKNOWN_ORDER_GRACE = timedelta(minutes=2)
+_ENDED = {"canceled", "cancelled", "expired", "rejected"}
+
+
+def order_status(order: dict) -> str:
+    """Alpaca's enum or the book's word, as a plain lower-case word."""
+    return str(order.get("status") or "").rsplit(".", 1)[-1].lower()
+
+
+async def settle_waiting(service, store: TriggerStore, waiting: list[dict]) -> None:
+    """Triggers placed with an opening order (app.options.ticket_exits): armed
+    once it fills, for what it filled; dropped when it ended without a fill.
+    `waiting` is one owner's on one account, `service` theirs."""
+    if not waiting:
+        return
+    orders = {str(o.get("id")): o for o in await service.orders("all")}
+    for trigger in waiting:
+        order = orders.get(str(trigger.get("order_id")))
+        if order is None:
+            # Pushed out of the listing, or the book was reset. A stop is not
+            # dropped on a guess: what is held decides.
+            held = {leg.symbol for group in await service.spreads() for leg in group.legs}
+            if all(leg["symbol"] in held for leg in trigger["legs"]):
+                await store.activate(trigger["id"], int(trigger["qty"]), order_id=None)
+            elif datetime.now(UTC) - datetime.fromisoformat(trigger["created_at"]) > UNKNOWN_ORDER_GRACE:
+                await store.drop_waiting(trigger["id"], "its order is no longer known")
+            continue
+        status = order_status(order)
+        filled = int(float(order.get("filled_qty") or 0))
+        if status == FILLED or (filled > 0 and status in _ENDED):
+            await store.activate(trigger["id"], filled or int(trigger["qty"]), order_id=None)
+        elif filled > 0:
+            # What is held needs its stop now; the rest of the order is
+            # cancelled should it fire (check_one).
+            await store.activate(trigger["id"], int(trigger["qty"]), order_id=trigger["order_id"])
+        elif status in _ENDED:
+            await store.drop_waiting(trigger["id"], f"its order was {status}")
 
 
 def is_hit(trigger: dict, last: float | None, premium: float | None = None) -> str | None:
@@ -111,6 +152,13 @@ async def check_one(
             return
 
     attempts = int(trigger.get("attempts") or 0) + 1
+    if trigger.get("order_id"):
+        # Partly filled when it was armed: what is still resting must not
+        # open more behind the stop.
+        try:
+            await service.cancel(trigger["order_id"])
+        except Exception:
+            logger.info("Trigger %s: its opening order was no longer resting", trigger_id)
     try:
         held = {leg.symbol: leg.qty for group in await service.spreads() for leg in group.legs}
         wanted = trigger.get("legs") or []
@@ -177,8 +225,13 @@ async def run_options_trigger_loop(
                 # (app.trading.sim.loop, app.replay.loop) against its own
                 # prices -- never against Alpaca's positions here.
                 triggers = [t for t in await store.all_active() if t.get("account") != "sim"]
-                if triggers and current_session() == "regular":
-                    prices = await batch_last_prices(clients, engine, sorted({t["underlying"] for t in triggers}))
+                waiting = [t for t in await store.all_waiting() if t.get("account") != "sim"]
+                if (triggers or waiting) and current_session() == "regular":
+                    prices = (
+                        await batch_last_prices(clients, engine, sorted({t["underlying"] for t in triggers}))
+                        if triggers
+                        else {}
+                    )
                     # One snapshot call for every contract a premium trigger
                     # watches; a failed fetch silences the premium bounds
                     # for this tick, the underlying bounds still work.
@@ -197,15 +250,29 @@ async def run_options_trigger_loop(
                     if user_store is not None:
                         users = {int(u["id"]): u for u in await user_store.list_users()}
                     services: dict[tuple[int, str], OptionsService | None] = {}
-                    for trigger in triggers:
-                        account = trigger.get("account", "paper")
-                        user_id = int(trigger.get("user_id") or 0)
-                        key = (user_id, account)
+
+                    async def service_of(trigger: dict) -> OptionsService | None:
+                        key = (int(trigger.get("user_id") or 0), trigger.get("account", "paper"))
                         if key not in services:
                             services[key] = await _service_for(
-                                clients, settings, engine, chain_cache, resolver, users.get(user_id), account
+                                clients, settings, engine, chain_cache, resolver, users.get(key[0]), key[1]
                             )
-                        service = services[key]
+                        return services[key]
+
+                    # Their fills first; what they arm is watched next tick.
+                    by_owner: dict[tuple[int, str], list[dict]] = {}
+                    for trigger in waiting:
+                        by_owner.setdefault((int(trigger["user_id"]), trigger["account"]), []).append(trigger)
+                    for theirs in by_owner.values():
+                        try:
+                            owner_service = await service_of(theirs[0])
+                            if owner_service is not None:
+                                await settle_waiting(owner_service, store, theirs)
+                        except Exception:
+                            logger.exception("Checking the opening orders of waiting triggers failed")
+                    for trigger in triggers:
+                        account = trigger.get("account", "paper")
+                        service = await service_of(trigger)
                         if service is None:
                             await store.mark_failed(
                                 trigger["id"], f"no {account} broker account connected", MAX_ATTEMPTS, final=True

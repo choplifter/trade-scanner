@@ -5,6 +5,15 @@ import { NATENBERG, withBook } from "./bookRefs";
 
 import { OrderRejectedError } from "../../api/http";
 import { previewSpread, submitSpread } from "../../api/options";
+import {
+  exitAt,
+  exitError,
+  exitTitle,
+  roleLabel,
+  sideRole,
+  startingExits,
+  type ExitField,
+} from "../../utils/optionExits";
 import { useReplaySession } from "../../hooks/useReplaySession";
 import { liveConfirmed, modeBadge, type TradingMode } from "../../api/tradingMode";
 import { useSpreadLevelsContext } from "../../context/SpreadLevelsContext";
@@ -28,6 +37,7 @@ import {
   optionsLevelRequired,
   type ChainResponse,
   type ExpiryInfo,
+  type Payoff,
   type OptionKind,
   type OptionOrderType,
   type OptionsAccountResponse,
@@ -399,6 +409,26 @@ export function TimeInForceToggle({ value, onChange }: { value: "day" | "gtc"; o
   );
 }
 
+const EXIT_FIELDS = ["close_below", "close_above"] as const;
+const NO_EXITS: Record<ExitField, string> = { close_below: "", close_above: "" };
+
+/** The result of closing there, by the model: the option's value at that
+ * price today, implied volatility unchanged. */
+function ExitEstimate({ payoff, price }: { payoff: Payoff | null; price: number }) {
+  const at = exitAt(payoff, price);
+  if (!at) return null;
+  return (
+    <span
+      className={at.pl < 0 ? "delta-down" : "delta-up"}
+      title="Estimated profit or loss of the whole position if the price got there now: implied volatility unchanged, no spread paid on the way out. Later it is less for a bought option, time decay counts against it."
+    >
+      {" "}
+      ≈ {at.pl < 0 ? "−" : "+"}
+      {money(Math.abs(at.pl))}
+    </span>
+  );
+}
+
 export function SpreadTicket({
   symbol,
   expiry,
@@ -450,7 +480,9 @@ export function SpreadTicket({
   const [riskOpen, setRiskOpen] = useState(loadRiskOpen);
   const timerRef = useRef<number | null>(null);
   const clientOrderIdRef = useRef<string | null>(null);
-  const { setLevels } = useSpreadLevelsContext();
+  const { setLevels, setExits: publishExits } = useSpreadLevelsContext();
+  const [exits, setExits] = useState(NO_EXITS);
+  useEffect(() => setExits(NO_EXITS), [symbol]);
 
   const building = strategy === "custom";
   // A built package has no declared direction: what the legs come to is
@@ -528,14 +560,14 @@ export function SpreadTicket({
   // The strikes on the chart, for as long as this ticket is showing them.
   useEffect(() => {
     if (building) {
-      setLevels(builder.length ? { symbol, strikes: builderLevels(builder), closeBelow: null, closeAbove: null } : null);
+      setLevels(builder.length ? { symbol, strikes: builderLevels(builder) } : null);
       return;
     }
     if (!legs) {
       setLevels(null);
       return;
     }
-    setLevels({ symbol, strikes: legLevels(strategy, legs, ctx), closeBelow: null, closeAbove: null });
+    setLevels({ symbol, strikes: legLevels(strategy, legs, ctx) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, strategy, legsKey, builderKey, building, setLevels]);
   useEffect(() => () => setLevels(null), [setLevels]);
@@ -558,6 +590,45 @@ export function SpreadTicket({
     });
   }, [ticketPayoff, symbol, strategy, time]);
   useEffect(() => () => publishTicketPayoff(null), []);
+  // Stop and target on the underlying's price. Live arms them by hand, with
+  // confirmation; a package on shares goes out leg by leg.
+  const exitsOffered = mode !== "live" && !(building && withShares);
+  const exitPrice = (field: ExitField) => (exitsOffered && Number(exits[field]) > 0 ? Number(exits[field]) : null);
+  const exitPrices = { close_below: exitPrice("close_below"), close_above: exitPrice("close_above") };
+  const spot = spread?.spot ?? null;
+  const exitProblem =
+    (exitPrices.close_below != null
+      ? exitError("close_below", exitPrices.close_below, exitPrices.close_above, spot)
+      : null) ?? (exitPrices.close_above != null ? exitError("close_above", exitPrices.close_above, null, spot) : null);
+  const dragExit = async (field: ExitField, dropped: number): Promise<string | null> => {
+    const price = Math.round(dropped * 100) / 100;
+    const refusal = exitError(field, price, exitPrices[field === "close_below" ? "close_above" : "close_below"], spot);
+    if (refusal === null) setExits((cur) => ({ ...cur, [field]: price.toFixed(2) }));
+    return refusal;
+  };
+  const dragExitRef = useRef(dragExit);
+  dragExitRef.current = dragExit;
+  const exitLines = EXIT_FIELDS.flatMap((field) => {
+    const price = exitPrices[field];
+    if (price == null) return [];
+    return [
+      {
+        id: `ticket:${field}`,
+        symbol,
+        price,
+        title: exitTitle(ticketPayoff, field, price, " · ticket"),
+        role: exitAt(ticketPayoff, price)?.role ?? null,
+        onDrag: (dropped: number) => dragExitRef.current(field, dropped),
+      },
+    ];
+  });
+  const exitLinesKey = JSON.stringify(exitLines);
+  useEffect(() => {
+    publishExits("ticket", exitLines);
+    // exitLinesKey stands in for the lines; their onDrag reads through a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exitLinesKey, publishExits]);
+  useEffect(() => () => publishExits("ticket", []), [publishExits]);
   // Alpaca supports no uncovered short option at any level, and takes a
   // multi-leg order only if every leg is covered inside it. The simulated
   // book is our own and still takes one. Against shares, a short call may
@@ -567,7 +638,7 @@ export function SpreadTicket({
     building && !(withShares && spread != null && !spread.naked) ? nakedLegs(builder, expiry) : [];
   const nakedRefused = bareLegs.length > 0 && mode !== "simulation";
   const covered = !spread?.coverage || spread.coverage.ok;
-  const canSubmit = Boolean(spread && preview?.can_submit) && covered && !nakedRefused && !submitting && !pricing;
+  const canSubmit = Boolean(spread && preview?.can_submit) && covered && !nakedRefused && !exitProblem && !submitting && !pricing;
   const badge = modeBadge(mode);
 
   const toggleRisk = () => {
@@ -598,6 +669,8 @@ export function SpreadTicket({
         if (tif === "gtc") ticket.time_in_force = "gtc";
       }
       ticket.client_order_id = clientOrderIdRef.current ?? undefined;
+      if (exitPrices.close_below != null) ticket.exit_below = exitPrices.close_below;
+      if (exitPrices.close_above != null) ticket.exit_above = exitPrices.close_above;
       const result = await submitSpread(ticket, mode === "live" ? liveTyped.trim() : undefined);
       const legError = (result.order as { leg_error?: string | null } | undefined)?.leg_error;
       setPlaced(
@@ -606,7 +679,8 @@ export function SpreadTicket({
           : (result.order?.id ?? "submitted"),
       );
       setRejection(null);
-      setError(null);
+      setError(result.exits_error ?? null);
+      setExits(NO_EXITS);
       setConfirming(false);
       onSubmitted();
     } catch (err: unknown) {
@@ -966,6 +1040,48 @@ export function SpreadTicket({
         )}
       </div>
 
+      {exitsOffered && (
+        <div className="order-ticket-row">
+          {EXIT_FIELDS.map((field) => (
+            <label
+              key={field}
+              title={`Closes the position at the market once ${symbol} trades ${field === "close_below" ? "at or below" : "at or above"} this price. Shown as a line on ${symbol}'s chart, draggable there. Armed when the order fills; the dashboard itself watches it, so it has to be running.`}
+            >
+              {roleLabel(sideRole(ticketPayoff, field), field)}{" "}
+              <input
+                type="number"
+                min={0.01}
+                step={0.01}
+                value={exits[field]}
+                placeholder={`${symbol} price`}
+                onChange={(e) => setExits((cur) => ({ ...cur, [field]: e.target.value }))}
+              />
+              {exitPrices[field] != null && <ExitEstimate payoff={ticketPayoff} price={exitPrices[field]!} />}
+            </label>
+          ))}
+          {exits.close_below === "" && exits.close_above === "" ? (
+            <button
+              type="button"
+              className="row-action"
+              disabled={!spread}
+              title="Puts both lines on the chart, a quarter of a usual day's move either side of the price, for you to drag. A place to grab them, not a suggestion."
+              onClick={() => {
+                if (!spread) return;
+                const start = startingExits(spread.spot, spread.atm_iv ?? null);
+                setExits({ close_below: start.below.toFixed(2), close_above: start.above.toFixed(2) });
+              }}
+            >
+              Put on chart
+            </button>
+          ) : (
+            <button type="button" className="row-action" onClick={() => setExits(NO_EXITS)}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+      {exitProblem && <p className="order-rejection">{exitProblem}</p>}
+
       {nakedRefused && (
         <p className="order-rejection">
           {bareLegs.map((leg) => `${leg.strike}${leg.kind === "put" ? "P" : "C"}`).join(", ")} {bareLegs.length > 1 ? "are" : "is"} an
@@ -1144,6 +1260,14 @@ export function SpreadTicket({
               {income ? "cover" : single ? "premium" : "collateral"}{" "}
               {spread.coverage ? `${spread.coverage.have.toLocaleString()} ${spread.coverage.kind}` : money(spread.collateral)}
             </p>
+            {exitLines.length > 0 && (
+              <p className="order-confirm-line">
+                {EXIT_FIELDS.filter((field) => exitPrices[field] != null)
+                  .map((field) => `${exitTitle(ticketPayoff, field, exitPrices[field]!)} at ${symbol} ${exitPrices[field]!.toFixed(2)}`)
+                  .join(" · ")}{" "}
+                -- armed when the order fills, watched by the dashboard while it runs.
+              </p>
+            )}
             {spread.warnings.map((w) => (
               <p key={w} className="order-warning">
                 {w}

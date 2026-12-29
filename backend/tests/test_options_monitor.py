@@ -3,9 +3,10 @@ what gets parked."""
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from app.core.config import Settings
-from app.options.monitor import MAX_ATTEMPTS, check_one, is_hit, premium_of, wants_premium
+from app.options.monitor import MAX_ATTEMPTS, check_one, is_hit, premium_of, settle_waiting, wants_premium
 
 
 def test_is_hit_bounds_are_inclusive():
@@ -181,3 +182,59 @@ def test_premium_hit_closes_and_records_the_premium():
     service, store = _FakeService(HELD), _FakeStore()
     asyncio.run(check_one(service, store, _settings(), trigger, 750.0, None))
     assert service.closes == [] and store.fired == []
+
+
+# --- exits given with the opening order -----------------------------------------
+
+
+@dataclass
+class _WaitStore:
+    calls: list = field(default_factory=list)
+
+    async def activate(self, trigger_id, qty, *, order_id):
+        self.calls.append(("active", qty, order_id))
+
+    async def drop_waiting(self, trigger_id, reason):
+        self.calls.append(("dropped", reason))
+
+
+def _settle(order, *, held=None, created=None):
+    service, store = _FakeService(held or {}), _WaitStore()
+
+    async def orders(status):
+        return [order] if order else []
+
+    service.orders = orders
+    created = created or datetime.now(UTC)
+    trigger = _trigger(order_id="o1", qty=3, created_at=created.isoformat())
+    asyncio.run(settle_waiting(service, store, [trigger]))
+    return store.calls
+
+
+def test_waiting_trigger_follows_its_opening_order():
+    order = {"id": "o1", "qty": "3", "filled_qty": "0", "status": "new"}
+    assert _settle(order) == []
+    assert _settle({**order, "status": "filled", "filled_qty": "3"}) == [("active", 3, None)]
+    # Alpaca's enum spelling, and a partial fill whose rest still works.
+    assert _settle({**order, "status": "OrderStatus.PARTIALLY_FILLED", "filled_qty": "1"}) == [("active", 3, "o1")]
+    assert _settle({**order, "status": "canceled", "filled_qty": "2"}) == [("active", 2, None)]
+    assert _settle({**order, "status": "expired"}) == [("dropped", "its order was expired")]
+
+
+def test_waiting_trigger_whose_order_is_unknown_goes_by_what_is_held():
+    old = datetime.now(UTC) - timedelta(minutes=10)
+    assert _settle(None, held=HELD, created=old) == [("active", 3, None)]
+    assert _settle(None, created=old)[0][0] == "dropped"
+    assert _settle(None) == []  # only just sent
+
+
+def test_firing_cancels_the_resting_rest_of_the_opening_order():
+    service, store = _FakeService(HELD), _FakeStore()
+    cancelled = []
+
+    async def cancel(order_id):
+        cancelled.append(order_id)
+
+    service.cancel = cancel
+    asyncio.run(check_one(service, store, _settings(), _trigger(order_id="o1"), 739.5))
+    assert cancelled == ["o1"] and len(service.closes) == 1

@@ -11,6 +11,7 @@ import { useCot } from "../../hooks/useCot";
 import { useOptionsIdeas } from "../../hooks/useOptionsIdeas";
 import { useOptionsOptimizer } from "../../hooks/useOptionsOptimizer";
 import { useReplaySession } from "../../hooks/useReplaySession";
+import { useHeldExits } from "../../hooks/useHeldExits";
 import { useSpreads } from "../../hooks/useSpreads";
 import {
   SHORT_DELTA_MAX,
@@ -184,6 +185,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
     setChainWidth(STRIKE_WIDTHS[0]);
   }, [symbol]);
   const spreads = useSpreads(enabled);
+  useHeldExits(spreads, mode);
   const badge = modeBadge(mode);
   const replayFeed = spreads.account?.feed === "replay";
   const { chain, expiries, expiry, setExpiry, loading: chainLoading } = chainState;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { modeBadge, type TradingMode } from "../../api/tradingMode";
+import { useHeldExits } from "../../hooks/useHeldExits";
 import { useSpreads } from "../../hooks/useSpreads";
 import { BrokerMissing } from "../common/BrokerMissing";
 import { OpenSpreads } from "./OpenSpreads";
@@ -94,6 +95,7 @@ export function OptionsSpreadsPanel({
   onSelectSymbol?: (symbol: string) => void;
 }) {
   const spreads = useSpreads(true);
+  useHeldExits(spreads, mode);
   const [rollTarget, setRollTarget] = useState<RollTarget | null>(null);
   const badge = modeBadge(mode);
   const count = spreads.spreads.length;

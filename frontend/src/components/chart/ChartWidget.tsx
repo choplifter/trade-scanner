@@ -22,7 +22,9 @@ import {
   nearGexLevelsFrom,
   useGexReading,
   EXPECTED_MOVE_COLOR,
+  FLIP_COLOR,
 } from "../../hooks/useGexLevels";
+import { useSpreadLevelsContext } from "../../context/SpreadLevelsContext";
 import type { ChartFocus } from "../../types/screener";
 import { useHistoricalBars } from "../../hooks/useHistoricalBars";
 import { useReplayBars } from "../../hooks/useReplayBars";
@@ -615,6 +617,26 @@ export function ChartWidget({
   // (which owns the trigger poll); reset with the symbol.
   const [triggerLevels, setTriggerLevels] = useState<OrderLevel[]>([]);
   useEffect(() => setTriggerLevels([]), [symbol]);
+  // Stops and targets of option positions on this symbol's price, armed or
+  // still on the ticket (see ExitLine).
+  const { exits: optionExits } = useSpreadLevelsContext();
+  const exitLevels = useMemo<OrderLevel[]>(
+    () =>
+      optionExits
+        .filter((line) => line.symbol === symbol)
+        .map((line) => ({
+          price: line.price,
+          side: "sell",
+          title: line.title,
+          color: line.role === "stop" ? positionStopColor() : line.role === "target" ? positionTargetColor() : FLIP_COLOR,
+          onDrag: async (price) => {
+            const refusal = await line.onDrag(price);
+            setDragError(refusal);
+            return refusal === null;
+          },
+        })),
+    [optionExits, symbol],
+  );
   const orderLevels = useMemo<OrderLevel[]>(
     () => [
       ...contractOrders.flatMap((o) => {
@@ -624,9 +646,10 @@ export function ChartWidget({
         return [{ price, side, title: `${side === "buy" ? "Buy" : "Sell"} ${o.qty ?? ""}`.trim() }];
       }),
       ...triggerLevels,
+      ...exitLevels,
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [orderLevelsKey, triggerLevels],
+    [orderLevelsKey, triggerLevels, exitLevels],
   );
 
   // What the chart actually draws -- each field nulled out when its Levels

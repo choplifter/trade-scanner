@@ -318,3 +318,44 @@ def test_a_market_close_fills_at_the_natural_whatever_limit_came_along(env):
     closed = asyncio.run(service.close_spread(req))
     assert closed["status"] == "filled"
     assert closed["order_type"] == "market" and closed["limit_price"] is None
+
+
+def test_exits_of_a_resting_ticket_are_armed_by_its_fill(env):
+    from app.options.models import SpreadTicket
+    from app.options.ticket_exits import arm_exits
+
+    sim, options, triggers = env
+    settings = Settings(alpaca_api_key_id="k", alpaca_api_secret_key="s")
+    ticket = SpreadTicket(
+        underlying="SPY", strategy="bull_put", expiry=EXPIRY, qty=2, short_strike=745.0, long_strike=740.0,
+        limit_price=1.20, exit_below=744.0, exit_above=755.0,
+    )
+    quotes = {PUT_745: _quote(PUT_745, 3.00, 3.10, "put", 745.0), PUT_740: _quote(PUT_740, 2.10, 2.20, "put", 740.0)}
+    book = SimOptionsBook(options, sim, 3)
+    row = asyncio.run(
+        book.submit(
+            legs=[
+                BookLeg(symbol=PUT_745, kind="put", strike=745.0, expiry=EXPIRY, side="sell", position_intent="sell_to_open"),
+                BookLeg(symbol=PUT_740, kind="put", strike=740.0, expiry=EXPIRY, side="buy", position_intent="buy_to_open"),
+            ],
+            qty=2, direction="credit", limit_price=1.20, underlying="SPY", strategy="bull_put",
+            client_order_id=None, quotes=quotes, now=NOW, source="replay",
+        )
+    )
+    order = public_option_order(row)
+    trigger = asyncio.run(arm_exits(triggers, 3, "sim", ticket, order))["trigger"]
+    assert trigger["status"] == "waiting" and [leg["qty"] for leg in trigger["legs"]] == [-2, 2]
+
+    # Through the stop while the order rests: nothing is held, nothing fires.
+    service = _service(env, quotes)
+    asyncio.run(check_sim_triggers(3, service, triggers, settings))
+    assert asyncio.run(triggers.get(3, "sim", trigger["id"]))["status"] == "waiting"
+
+    asyncio.run(options.update_order(3, order["id"], status="filled", filled_qty=2))
+    fake = _FakeService(spot_price=750.0, held={PUT_745: -2, PUT_740: 2})
+    fake.orders = service.orders
+    asyncio.run(check_sim_triggers(3, fake, triggers, settings))
+    assert asyncio.run(triggers.get(3, "sim", trigger["id"]))["status"] == "active" and fake.closes == []
+    fake.spot_price = 743.9
+    asyncio.run(check_sim_triggers(3, fake, triggers, settings))
+    assert len(fake.closes) == 1 and fake.closes[0][0].qty == 2

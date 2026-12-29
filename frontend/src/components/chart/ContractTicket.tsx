@@ -4,7 +4,7 @@ import { OrderRejectedError } from "../../api/http";
 import { closeSpread, previewCloseSpread, previewSpread, submitSpread } from "../../api/options";
 import { liveConfirmed, modeBadge, type TradingMode } from "../../api/tradingMode";
 import { useSpreads } from "../../hooks/useSpreads";
-import { triggerBoundsLabel, type ClosePreview, type OptionOrderType, type SpreadPreview } from "../../types/options";
+import { isArmed, triggerBoundsLabel, type ClosePreview, type OptionOrderType, type SpreadPreview } from "../../types/options";
 import type { Order, Position, TradingRejection } from "../../types/trading";
 import { formatLeg, type ParsedOcc } from "../../utils/occ";
 import { formatMoney } from "../../utils/format";
@@ -219,8 +219,8 @@ export function ContractTicket({
 
   // Triggers whose legs are exactly this contract.
   const triggers = spreads.triggers.filter((t) => t.legs.length === 1 && t.legs[0].symbol === symbol);
-  const activeTriggers = triggers.filter((t) => t.status === "active");
-  const recentTriggers = triggers.filter((t) => t.status !== "active").slice(0, 3);
+  const activeTriggers = triggers.filter((t) => isArmed(t));
+  const recentTriggers = triggers.filter((t) => !isArmed(t)).slice(0, 3);
   const triggerKey = activeTriggers.map((t) => `${t.id}:${t.premium_below}:${t.premium_above}`).join("|");
 
   // Dropping a trigger's line on the chart. Read through a ref: the levels

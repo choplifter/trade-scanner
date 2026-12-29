@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS option_underlying_triggers (
     fired_at TEXT,
     fired_price REAL,
     fired_order_id TEXT,
-    fired_on TEXT
+    fired_on TEXT,
+    order_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_option_triggers_user_status
     ON option_underlying_triggers(user_id, status);
@@ -49,7 +50,7 @@ CREATE INDEX IF NOT EXISTS idx_option_triggers_user_status
 _COLUMNS = (
     "id", "user_id", "account", "underlying", "expiry", "legs", "qty", "close_below",
     "close_above", "premium_below", "premium_above", "status", "attempts", "last_error",
-    "created_at", "updated_at", "fired_at", "fired_price", "fired_order_id", "fired_on",
+    "created_at", "updated_at", "fired_at", "fired_price", "fired_order_id", "fired_on", "order_id",
 )
 
 # Columns added after the table first shipped; init_schema adds any that an
@@ -59,8 +60,12 @@ _ADDED_COLUMNS = {
     "premium_below": "REAL",
     "premium_above": "REAL",
     "fired_on": "TEXT",
+    "order_id": "TEXT",
 }
 
+# Placed with an opening order (order_id) that has not filled yet: watched by
+# nobody until app.options.monitor.settle_waiting finds the fill.
+WAITING = "waiting"
 ACTIVE = "active"
 FIRED = "fired"
 CANCELLED = "cancelled"
@@ -100,7 +105,9 @@ class TriggerStore:
 
     # --- writes -------------------------------------------------------------
 
-    def _create_sync(self, user_id: int, account: str, body: TriggerCreate, now: datetime) -> dict:
+    def _create_sync(
+        self, user_id: int, account: str, body: TriggerCreate, now: datetime, order_id: str | None
+    ) -> dict:
         trigger_id = uuid.uuid4().hex
         stamp = now.isoformat()
         with self._connect() as conn:
@@ -111,7 +118,7 @@ class TriggerStore:
                     trigger_id, user_id, account, body.underlying.upper(), body.expiry.isoformat(),
                     json.dumps([{"symbol": leg.symbol, "qty": leg.qty} for leg in body.legs]),
                     body.qty, body.close_below, body.close_above, body.premium_below, body.premium_above,
-                    ACTIVE, 0, None, stamp, stamp, None, None, None, None,
+                    WAITING if order_id else ACTIVE, 0, None, stamp, stamp, None, None, None, None, order_id,
                 ),
             )
             row = conn.execute(
@@ -119,15 +126,43 @@ class TriggerStore:
             ).fetchone()
         return _row_to_dict(row)
 
-    async def create(self, user_id: int, account: str, body: TriggerCreate, now: datetime | None = None) -> dict:
-        return await asyncio.to_thread(self._create_sync, user_id, account, body, now or datetime.now(UTC))
+    async def create(
+        self,
+        user_id: int,
+        account: str,
+        body: TriggerCreate,
+        now: datetime | None = None,
+        *,
+        order_id: str | None = None,
+    ) -> dict:
+        """Armed at once, or -- given the opening order it belongs to --
+        waiting for that order's fill."""
+        return await asyncio.to_thread(self._create_sync, user_id, account, body, now or datetime.now(UTC), order_id)
+
+    async def activate(self, trigger_id: str, qty: int, *, order_id: str | None, now: datetime | None = None) -> None:
+        """A waiting trigger's order filled. `order_id` stays only while the
+        rest of that order still works."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        await asyncio.to_thread(
+            self._mark_sync, trigger_id, {"status": ACTIVE, "qty": qty, "order_id": order_id, "updated_at": stamp}, WAITING
+        )
+
+    async def drop_waiting(self, trigger_id: str, reason: str, now: datetime | None = None) -> None:
+        """A waiting trigger's order ended without a fill."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        await asyncio.to_thread(
+            self._mark_sync,
+            trigger_id,
+            {"status": CANCELLED, "last_error": reason[:500], "updated_at": stamp},
+            WAITING,
+        )
 
     def _cancel_sync(self, user_id: int, trigger_id: str, now: datetime) -> bool:
         with self._connect() as conn:
             cur = conn.execute(
                 "UPDATE option_underlying_triggers SET status = ?, updated_at = ? "
-                "WHERE id = ? AND user_id = ? AND status = ?",
-                (CANCELLED, now.isoformat(), trigger_id, user_id, ACTIVE),
+                "WHERE id = ? AND user_id = ? AND status IN (?, ?)",
+                (CANCELLED, now.isoformat(), trigger_id, user_id, ACTIVE, WAITING),
             )
             return cur.rowcount > 0
 
@@ -142,13 +177,13 @@ class TriggerStore:
             # The write lock before the read: the trigger may fire between
             # the two otherwise, and a fired one must not be moved.
             conn.execute("BEGIN IMMEDIATE")
-            where = "id = ? AND user_id = ? AND account = ? AND status = ?"
-            key = (trigger_id, user_id, account, ACTIVE)
+            where = "id = ? AND user_id = ? AND account = ? AND status IN (?, ?)"
+            key = (trigger_id, user_id, account, ACTIVE, WAITING)
             query = f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers WHERE {where}"
             row = conn.execute(query, key).fetchone()
             if row is None:
                 return None
-            bounds = {"premium_below": row["premium_below"], "premium_above": row["premium_above"]}
+            bounds = {f: row[f] for f in ("close_below", "close_above", "premium_below", "premium_above")}
             for field in bounds:
                 price = getattr(body, field)
                 if price is None:
@@ -156,12 +191,13 @@ class TriggerStore:
                 if bounds[field] is None:
                     raise TradingError(f"This trigger has no {field} to move", field=field)
                 bounds[field] = price
-            below, above = bounds["premium_below"], bounds["premium_above"]
-            if below is not None and above is not None and not below < above:
-                raise TradingError("The lower bound must stay below the upper one", field="premium_below")
+            for on in ("close", "premium"):
+                below, above = bounds[f"{on}_below"], bounds[f"{on}_above"]
+                if below is not None and above is not None and not below < above:
+                    raise TradingError("The lower bound must stay below the upper one", field=f"{on}_below")
             conn.execute(
-                f"UPDATE option_underlying_triggers SET premium_below = ?, premium_above = ?, updated_at = ? WHERE {where}",
-                (below, above, now.isoformat(), *key),
+                f"UPDATE option_underlying_triggers SET {', '.join(f'{f} = ?' for f in bounds)}, updated_at = ? WHERE {where}",
+                (*bounds.values(), now.isoformat(), *key),
             )
             moved = _row_to_dict(conn.execute(query, key).fetchone())
             conn.commit()
@@ -172,19 +208,20 @@ class TriggerStore:
     async def move(
         self, user_id: int, account: str, trigger_id: str, body: TriggerMove, now: datetime | None = None
     ) -> dict | None:
-        """Re-price an armed trigger's premium bounds in place, so there is
+        """Re-price a trigger's bounds in place, so there is
         no moment without the stop (cancel and re-arm would leave one). None
-        when it is not this user's active trigger on this account."""
+        when it is not this user's armed or waiting trigger on this account."""
         return await asyncio.to_thread(
             self._move_sync, user_id, account, trigger_id, body, now or datetime.now(UTC)
         )
 
-    def _mark_sync(self, trigger_id: str, fields: dict) -> None:
+    def _mark_sync(self, trigger_id: str, fields: dict, only_status: str | None = None) -> None:
         assignments = ", ".join(f"{k} = ?" for k in fields)
         with self._connect() as conn:
             conn.execute(
-                f"UPDATE option_underlying_triggers SET {assignments} WHERE id = ?",
-                (*fields.values(), trigger_id),
+                f"UPDATE option_underlying_triggers SET {assignments} WHERE id = ?"
+                + (" AND status = ?" if only_status else ""),
+                (*fields.values(), trigger_id, *([only_status] if only_status else [])),
             )
 
     async def mark_fired(
@@ -231,13 +268,24 @@ class TriggerStore:
 
     # --- reads --------------------------------------------------------------
 
+    def _get_sync(self, user_id: int, account: str, trigger_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers WHERE id = ? AND user_id = ? AND account = ?",
+                (trigger_id, user_id, account),
+            ).fetchone()
+        return _row_to_dict(row) if row else None
+
+    async def get(self, user_id: int, account: str, trigger_id: str) -> dict | None:
+        return await asyncio.to_thread(self._get_sync, user_id, account, trigger_id)
+
     def _list_for_user_sync(self, user_id: int, account: str, since: datetime) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers "
-                "WHERE user_id = ? AND account = ? AND (status = ? OR updated_at >= ?) "
+                "WHERE user_id = ? AND account = ? AND (status IN (?, ?) OR updated_at >= ?) "
                 "ORDER BY created_at DESC",
-                (user_id, account, ACTIVE, since.isoformat()),
+                (user_id, account, ACTIVE, WAITING, since.isoformat()),
             ).fetchall()
         return [_row_to_dict(r) for r in rows]
 
@@ -250,18 +298,18 @@ class TriggerStore:
         since = (now or datetime.now(UTC)) - timedelta(hours=include_finished_hours)
         return await asyncio.to_thread(self._list_for_user_sync, user_id, account, since)
 
-    def _all_active_sync(self, account: str | None) -> list[dict]:
+    def _all_active_sync(self, account: str | None, status: str = ACTIVE) -> list[dict]:
         with self._connect() as conn:
             if account is None:
                 rows = conn.execute(
                     f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers WHERE status = ? ORDER BY created_at",
-                    (ACTIVE,),
+                    (status,),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers "
                     "WHERE status = ? AND account = ? ORDER BY created_at",
-                    (ACTIVE, account),
+                    (status, account),
                 ).fetchall()
         return [_row_to_dict(r) for r in rows]
 
@@ -269,3 +317,7 @@ class TriggerStore:
         """Every armed trigger across users (and accounts, unless one is
         named) -- the monitor's input."""
         return await asyncio.to_thread(self._all_active_sync, account)
+
+    async def all_waiting(self, account: str | None = None) -> list[dict]:
+        """Every trigger whose opening order has not filled yet."""
+        return await asyncio.to_thread(self._all_active_sync, account, WAITING)

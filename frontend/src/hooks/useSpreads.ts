@@ -39,7 +39,7 @@ export interface SpreadsActions {
   afterAction: () => void;
   close: (req: CloseSpreadRequest, confirm?: string) => Promise<OrderResponse>;
   armTrigger: (req: TriggerCreateRequest, confirm?: string) => Promise<UnderlyingTrigger>;
-  moveTrigger: (id: string, bounds: { premium_below?: number; premium_above?: number }) => Promise<void>;
+  moveTrigger: (id: string, bounds: Partial<Pick<TriggerCreateRequest, "close_below" | "close_above" | "premium_below" | "premium_above">>) => Promise<void>;
   cancelTrigger: (id: string) => Promise<void>;
 }
 

@@ -267,6 +267,23 @@ class SpreadTicket(BaseModel):
     # a protective put: 100 shares per contract cover a short call, and the
     # risk chart carries the shares (OptionsService.preview).
     with_shares: bool = False
+    # Close the position once the underlying trades at or beyond these: the
+    # router arms them as an exit trigger with the order (see
+    # app.options.ticket_exits). The order itself knows nothing of them.
+    exit_below: float | None = Field(default=None, gt=0)
+    exit_above: float | None = Field(default=None, gt=0)
+
+    @property
+    def has_exits(self) -> bool:
+        return self.exit_below is not None or self.exit_above is not None
+
+    @model_validator(mode="after")
+    def check_exits(self) -> "SpreadTicket":
+        if self.exit_below is not None and self.exit_above is not None and not self.exit_below < self.exit_above:
+            raise ValueError("exit_below must be below exit_above")
+        if self.has_exits and self.with_shares:
+            raise ValueError("a package written against shares takes no exits with the order; arm them once it is held")
+        return self
 
     @model_validator(mode="after")
     def check_shape(self) -> "SpreadTicket":
@@ -765,16 +782,18 @@ class TriggerCreate(BaseModel):
 
 
 class TriggerMove(BaseModel):
-    """New prices for premium bounds a trigger already has -- what dragging
-    its line on the contract's chart sends."""
+    """New prices for bounds a trigger already has -- what dragging its line
+    on the contract's or the underlying's chart sends."""
 
+    close_below: float | None = Field(default=None, gt=0)
+    close_above: float | None = Field(default=None, gt=0)
     premium_below: float | None = Field(default=None, gt=0)
     premium_above: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def check_bounds(self) -> "TriggerMove":
-        if self.premium_below is None and self.premium_above is None:
-            raise ValueError("give a new premium_below or premium_above")
+        if all(b is None for b in (self.close_below, self.close_above, self.premium_below, self.premium_above)):
+            raise ValueError("give a new close or premium bound")
         return self
 
 

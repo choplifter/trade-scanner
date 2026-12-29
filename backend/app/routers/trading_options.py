@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.ai.options_suggest import suggest_options_ideas
+from app.options.ticket_exits import arm_exits, check_exits, refuse_crossed
 from app.options.optimize import OptimizeRequest, compare_horizons, optimize_structures
 from app.auth.dependency import get_current_user
 from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate, TriggerMove
@@ -190,8 +191,14 @@ async def preview_spread(ticket: SpreadTicket, request: Request, service: Option
 
 
 @router.post("/orders")
-async def submit_spread(ticket: SpreadTicket, request: Request, service: OptionsService = Depends(_service)) -> dict:
+async def submit_spread(
+    ticket: SpreadTicket,
+    request: Request,
+    service: OptionsService = Depends(_service),
+    user: dict = Depends(get_current_user),
+) -> dict:
     try:
+        await check_exits(service, ticket, _account(request))
         order = await service.submit(ticket, confirm=_confirm(request))
     except TradingError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
@@ -200,7 +207,7 @@ async def submit_spread(ticket: SpreadTicket, request: Request, service: Options
     except Exception:
         logger.exception("Spread submission failed for %s", ticket.underlying)
         raise HTTPException(status_code=502, detail="Failed to submit the spread")
-    return {"order": order}
+    return await arm_exits(getattr(request.app.state, "options_trigger_store", None), user["id"], _account(request), ticket, order)
 
 
 @router.get("/orders")
@@ -379,7 +386,7 @@ async def create_trigger(body: TriggerCreate, request: Request, service: Options
 
 @router.patch("/triggers/{trigger_id}")
 async def move_trigger(trigger_id: str, body: TriggerMove, request: Request, service: OptionsService = Depends(_service), user: dict = Depends(get_current_user)) -> dict:
-    """Move an armed trigger's premium bounds (dragged on the chart)."""
+    """Move a trigger's bounds (dragged on a chart)."""
     try:
         # Same gate as arming: on the real account it takes the typed word.
         from app.trading.guards import assert_can_trade
@@ -390,6 +397,11 @@ async def move_trigger(trigger_id: str, body: TriggerMove, request: Request, ser
             _confirm(request),
             live_available=getattr(service, "_live_available", None),
         )
+        if body.close_below is not None or body.close_above is not None:
+            moved = await _trigger_store(request).get(user["id"], _account(request), trigger_id)
+            spot = await service.spot(moved["underlying"]) if moved else None
+            if spot is not None:
+                refuse_crossed(body.close_below, body.close_above, spot)
         trigger = await _trigger_store(request).move(user["id"], _account(request), trigger_id, body)
     except TradingError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc

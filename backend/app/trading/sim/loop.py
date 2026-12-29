@@ -80,6 +80,7 @@ async def _tick_options(
     or an armed sim trigger, at live prices."""
     users = await wiring.options_store.users_with_work()
     users |= {int(t["user_id"]) for t in await wiring.trigger_store.all_active("sim")}
+    users |= {int(t["user_id"]) for t in await wiring.trigger_store.all_waiting("sim")}
     if wiring.playbook_store is not None:
         users |= {int(c["user_id"]) for c in await wiring.playbook_store.all_active("sim")}
     users -= replaying

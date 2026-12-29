@@ -8,6 +8,7 @@ import { useReplaySession } from "../../hooks/useReplaySession";
 import {
   STRATEGY_LABELS,
   type Payoff,
+  isArmed,
   triggerBoundsLabel,
   type ClosePreview,
   type CloseSpreadRequest,
@@ -321,7 +322,8 @@ export function OpenSpreads({
   const { setLevels } = useSpreadLevelsContext();
   const badge = modeBadge(mode);
 
-  // Chart lines for the selected symbol's held spread and its live bounds.
+  // Chart lines for the selected symbol's held spread (its armed bounds:
+  // useHeldExits).
   useEffect(() => {
     if (!symbol) {
       setLevels(null);
@@ -334,7 +336,6 @@ export function OpenSpreads({
       setLevels(null);
       return;
     }
-    const active = triggersFor(group, triggers).find((t) => t.status === "active");
     setLevels({
       symbol,
       strikes: group.legs.map((leg) => ({
@@ -342,10 +343,8 @@ export function OpenSpreads({
         price: leg.strike,
         role: leg.qty > 0 ? "long" : "short",
       })),
-      closeBelow: active?.close_below ?? null,
-      closeAbove: active?.close_above ?? null,
     });
-  }, [symbol, spreads, triggers, setLevels, expanded]);
+  }, [symbol, spreads, setLevels, expanded]);
   useEffect(() => () => setLevels(null), [setLevels]);
 
   const openClose = (group: SpreadGroup) => {
@@ -466,7 +465,7 @@ export function OpenSpreads({
     return (
       <div className="widget-empty">
         No option spreads held on the {account?.account === "sim" ? "simulated" : (account?.account ?? "paper")} account.
-        {triggers.some((t) => t.status !== "active") ? " Recent triggers are listed once a spread is open again." : ""}
+        {triggers.some((t) => !isArmed(t)) ? " Recent triggers are listed once a spread is open again." : ""}
         <div>
           <ZeroDteAutoClose account={account?.account} />
         </div>
@@ -508,7 +507,7 @@ export function OpenSpreads({
         <tbody>
           {spreads.map((group) => {
             const groupTriggers = triggersFor(group, triggers);
-            const active = groupTriggers.filter((t) => t.status === "active");
+            const active = groupTriggers.filter(isArmed);
             const isOpen = expanded === group.id;
             const [held, vol] = group.outlook ? heldFigures(group.outlook, group.greeks?.theta ?? null, group.net_entry < 0) : [null, null];
             return [
@@ -747,7 +746,7 @@ export function OpenSpreads({
                               : ""}
                             {t.fired_order_id ? ` · order ${t.fired_order_id.slice(0, 8)}` : ""}
                             {t.last_error ? ` · ${t.last_error}` : ""}
-                            {t.status === "active" && (
+                            {isArmed(t) && (
                               <>
                                 {" "}
                                 <button

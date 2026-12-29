@@ -85,7 +85,10 @@ async def run_side_effects(
         return
     has_orders = bool(await wiring.options_store.working_orders(user_id))
     has_positions = bool(await wiring.options_store.list_positions(user_id))
-    has_triggers = any(int(t.get("user_id") or 0) == user_id for t in await wiring.trigger_store.all_active("sim"))
+    has_triggers = any(
+        int(t.get("user_id") or 0) == user_id
+        for t in [*await wiring.trigger_store.all_active("sim"), *await wiring.trigger_store.all_waiting("sim")]
+    )
     has_campaigns = wiring.playbook_store is not None and any(
         int(c.get("user_id") or 0) == user_id for c in await wiring.playbook_store.all_active("sim")
     )
