@@ -134,6 +134,11 @@ export function getReplayHistory(symbol: string, timeframe: string, extended: bo
   );
 }
 
+/** getReleases as of the replay clock: no result before its minute. */
+export function getReplayReleases(): Promise<{ releases: Release[] }> {
+  return getJson<{ releases: Release[] }>("/replay/releases");
+}
+
 /** getNoiseArea as of the replay clock. */
 export function getReplayNoiseArea(symbol: string): Promise<{ symbol: string; sessions: NoiseSession[] }> {
   return getJson<{ symbol: string; sessions: NoiseSession[] }>(`/replay/noise-area/${encodeURIComponent(symbol)}`);
@@ -144,8 +149,6 @@ export interface ReplayIndicatorsResponse {
   vwap: (number | null)[];
   vwap_premarket: (number | null)[];
   indicators: IndicatorResult[];
-  /** The scheduled US releases of the replayed day. */
-  releases: Release[];
 }
 
 /** VWAP + the same reference-line/overlay indicators the live chart draws,

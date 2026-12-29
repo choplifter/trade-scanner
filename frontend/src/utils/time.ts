@@ -12,7 +12,7 @@
 
 import { MARKET_TIME_ZONE, displayTimeZone } from "../api/settings";
 
-type Kind = "clock" | "clockSeconds" | "dateTime" | "dateTimeNumeric" | "weekdayDateTime" | "weekdayDate" | "dayKey" | "zoneName";
+type Kind = "clock" | "clockSeconds" | "dateTime" | "dateTimeNumeric" | "weekdayDateTime" | "weekdayDate" | "weekday" | "dayKey" | "zoneName";
 
 const OPTIONS: Record<Kind, Intl.DateTimeFormatOptions> = {
   clock: { hour: "2-digit", minute: "2-digit", hour12: false },
@@ -21,6 +21,7 @@ const OPTIONS: Record<Kind, Intl.DateTimeFormatOptions> = {
   dateTimeNumeric: { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false },
   weekdayDateTime: { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false },
   weekdayDate: { weekday: "short", day: "2-digit", month: "2-digit" },
+  weekday: { weekday: "short" },
   dayKey: { year: "numeric", month: "2-digit", day: "2-digit" },
   zoneName: { timeZoneName: "short" },
 };
@@ -39,6 +40,11 @@ function formatter(kind: Kind, timeZone: string | undefined, locale?: string): I
 
 function toDate(value: string | number | Date): Date {
   return value instanceof Date ? value : new Date(value);
+}
+
+/** "Mon" */
+export function formatWeekday(value: string | number | Date): string {
+  return formatter("weekday", displayTimeZone(), "en-US").format(toDate(value));
 }
 
 /** "15:49" */

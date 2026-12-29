@@ -17,6 +17,7 @@ import type {
 import type { SymbolInfoResponse } from "../types/symbolInfo";
 import type { SymbolSuggestion, WatchlistQuotes } from "../types/watchlist";
 import type { NoiseSession } from "../utils/noiseArea";
+import type { Release } from "../utils/releases";
 import { afterCandles, asCandles, once } from "../utils/candlesFirst";
 import { tradingPath } from "./tradingMode";
 import type {
@@ -148,6 +149,11 @@ export function getRecentNewsFeed(
  * indicators alone. A chart asks for both at once, so its candles show
  * without waiting for the indicators to be computed. `extended`: 1Hour
  * and 4Hour candles of the whole 04:00-20:00 day rather than the regular session. */
+/** Today's scheduled US releases; after the close the next session's too. */
+export function getReleases(): Promise<{ releases: Release[] }> {
+  return getJson<{ releases: Release[] }>("/meta/releases");
+}
+
 /** The noise area and its signals (backend noise_area_study.chart_view). */
 export function getNoiseArea(symbol: string): Promise<{ symbol: string; sessions: NoiseSession[] }> {
   return getJson<{ symbol: string; sessions: NoiseSession[] }>(`/symbols/${encodeURIComponent(symbol)}/noise-area`);

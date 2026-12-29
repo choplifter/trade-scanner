@@ -33,6 +33,7 @@ import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type New
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
 import { NoiseAreaPrimitive } from "./noiseAreaPrimitive";
+import { ReleaseLinesPrimitive } from "./releaseLinesPrimitive";
 import type { NoiseArea } from "../../utils/noiseArea";
 import type { ReleaseSlot } from "../../utils/releases";
 import { StructurePrimitive } from "./structurePrimitive";
@@ -175,8 +176,13 @@ interface CandleChartProps {
   structureSettings?: StructureSettings;
   /** The noise area and its signals (utils/noiseArea.ts), intraday only. */
   noiseArea?: NoiseArea | null;
-  /** The replayed day's scheduled releases, as a line at the top. */
+  /** The scheduled releases around the chart's moment: a line of text at
+   * the top, and those ahead drawn at their time. */
   releases?: ReleaseSlot[];
+  /** A time ahead has its place on these candles (intraday). */
+  releasesPlaceable?: boolean;
+  /** Also draw those already out: this chart has no release markers. */
+  releasesPast?: boolean;
   /** Volume columns shaded by relative volume, and the RVOL readout. */
   rvol?: boolean;
   /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
@@ -702,6 +708,8 @@ export function CandleChart({
   structureSettings = DEFAULT_STRUCTURE_SETTINGS,
   noiseArea = null,
   releases,
+  releasesPlaceable = false,
+  releasesPast = false,
   rvol = false,
   rvolByTime = false,
   volumeProfile = DEFAULT_VOLUME_PROFILE,
@@ -734,6 +742,7 @@ export function CandleChart({
   const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
   const structurePrimitiveRef = useRef<StructurePrimitive | null>(null);
   const noisePrimitiveRef = useRef<NoiseAreaPrimitive | null>(null);
+  const releaseLinesRef = useRef<ReleaseLinesPrimitive | null>(null);
   const profilePrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
@@ -1547,6 +1556,30 @@ export function CandleChart({
       dark,
     );
   }, [bars, noiseArea, chartType, dark]);
+
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new ReleaseLinesPrimitive();
+    series.attachPrimitive(primitive);
+    releaseLinesRef.current = primitive;
+    return () => {
+      releaseLinesRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // Already gone with the series or the chart.
+      }
+    };
+  }, [chartType]);
+
+  useEffect(() => {
+    releaseLinesRef.current?.setData(
+      releases && releases.length > 0
+        ? { slots: releases, times: bars.map((b) => toUnixSeconds(b.t)), placeable: releasesPlaceable, past: releasesPast, dark }
+        : null,
+    );
+  }, [bars, releases, releasesPlaceable, releasesPast, chartType, dark]);
 
   // Switching the Strat on or off goes through the data effect below, the
   // same path as a live tick: every series set again, the price series

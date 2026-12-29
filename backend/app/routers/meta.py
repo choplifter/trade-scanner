@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Request
 
 from app.market_data.gamma_exposure import call_wall, gamma_flip_strike, put_wall, top_walls
 from app.market_data.gex_plan import compute_gex_plan
+from app.market_data.macro_calendar import releases_at
 from app.services.market_clock import ET, current_session, next_session_change
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,14 @@ async def session(_: Request) -> dict:
         # what, off the NYSE calendar (holidays, half days).
         "next_change": {"at": upcoming[0].isoformat(), "session": upcoming[1]} if upcoming else None,
     }
+
+
+@router.get("/releases")
+async def releases(request: Request) -> dict:
+    """Today's scheduled US releases (after the close the next session's
+    too), for the charts to draw ahead of time."""
+    history = getattr(request.app.state, "macro_history", None)
+    return {"releases": await releases_at(history, datetime.now(timezone.utc))}
 
 
 @router.get("/market-conditions")

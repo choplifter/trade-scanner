@@ -237,10 +237,47 @@ def test_the_chart_list_adds_the_second_rank_with_figures():
 def test_a_result_is_not_told_before_its_minute():
     events = macro_calendar.chart_events_from_rows(DEC_1, date(2026, 12, 1), date(2026, 12, 31))
     at = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
-    before = macro_calendar.releases_of_day(events, at - timedelta(minutes=5))
+    before = macro_calendar.releases_ahead(events, at - timedelta(minutes=5))
     assert [(r["label"], r["expected"], r["actual"]) for r in before] == [("ISM Mfg", "55", None), ("JOLTS", "7.46M", None)]
-    assert [r["actual"] for r in macro_calendar.releases_of_day(events, at)] == ["55.4", "7.74M"]
-    assert macro_calendar.releases_of_day(events, at + timedelta(days=1)) == []
+    assert [r["actual"] for r in macro_calendar.releases_ahead(events, at)] == ["55.4", "7.74M"]
+    assert macro_calendar.releases_ahead(events, at + timedelta(days=1)) == []
+
+
+def test_after_the_close_the_next_session_is_told_too():
+    events = macro_calendar.chart_events_from_rows(DEC_1, date(2026, 12, 1), date(2026, 12, 31))
+    labels = lambda *at: [r["label"] for r in macro_calendar.releases_ahead(events, datetime(2026, *at, tzinfo=UTC))]  # noqa: E731
+    assert labels(11, 30, 20, 59) == []
+    assert labels(11, 30, 21, 0) == ["ISM Mfg", "JOLTS"]
+    # Monday's, on the Saturday before.
+    monday = [macro_calendar.MacroEvent(date(2026, 12, 7), "CPI", "CPI", at=datetime(2026, 12, 7, 13, 30, tzinfo=UTC))]
+    [release] = macro_calendar.releases_ahead(monday, datetime(2026, 12, 5, 15, 0, tzinfo=UTC))
+    assert release["opens"] == int(datetime(2026, 12, 7, 9, 0, tzinfo=UTC).timestamp())
+
+
+def test_a_result_just_due_is_asked_for_each_minute():
+    clock = {"t": 0.0}
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(200, json=[{**DEC_1[2], "actual": 55.4 if len(calls) > 2 else None}])
+
+    async def run():
+        history = MacroHistory(
+            "key",
+            httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            now=lambda: clock["t"],
+            today=lambda: date(2026, 12, 1),
+            clock=lambda: datetime(2026, 12, 1, 15, 1, tzinfo=UTC),
+        )
+        seen = []
+        for _ in range(5):
+            seen.append((await history.between(date(2026, 12, 1), date(2026, 12, 1)))[0].actual)
+            clock["t"] += 61
+        return seen
+
+    assert asyncio.run(run()) == [None, None, "55.4", "55.4", "55.4"]
+    assert len(calls) == 3
 
 
 def test_the_daily_chart_keeps_to_the_major_releases():

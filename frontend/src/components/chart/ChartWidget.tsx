@@ -51,7 +51,7 @@ import { setVolumeProfileSettings, useVolumeProfileSettings } from "../../utils/
 import { VolumeProfileDialog } from "./VolumeProfileDialog";
 import { StratSettingsDialog } from "./StratSettingsDialog";
 import { StructureSettingsDialog } from "./StructureSettingsDialog";
-import { releaseSlots } from "../../utils/releases";
+import { useReleases } from "../../hooks/useReleases";
 import { noiseAreaSwitch } from "../../utils/noiseArea";
 import { useNoiseArea } from "../../hooks/useNoiseArea";
 import { structureSwitch, useStructureSettings } from "../../utils/structureSettings";
@@ -92,14 +92,14 @@ const DEFAULT_TIMEFRAME_KEY = "5m";
 // row's checked state has to read directly off this.
 const VISIBLE_INDICATORS_KEY = "chart:visibleIndicators";
 /** What a reader who never touched the checklist starts with. */
-const DEFAULT_VISIBLE_INDICATORS = ["Market Structure", "Monthly Range", "Premarket Range"];
+const DEFAULT_VISIBLE_INDICATORS = ["Market Structure", "Monthly Range", "Premarket Range", "Macro Releases"];
 const PREMIUM_LEVELS_SEEDED_KEY = "chart:premiumLevelsSeeded";
 // The option-derived level sets that arrived after the checklist existed.
 // Same seeding as the premium levels: a name the reader has never seen is
 // switched on once, then it is theirs to turn off -- an unseeded name would
 // simply never draw, and nothing on screen would say why.
 const GEX_LEVELS_SEEDED_KEY = "chart:gexLevelsSeeded";
-const GEX_LEVEL_NAMES = ["Near GEX", "EM band", DELTA_LINES_NAME] as const;
+const GEX_LEVEL_NAMES = ["Near GEX", "EM band", DELTA_LINES_NAME, "Macro Releases"] as const;
 
 type TradeLevelKey = "entry" | "stop" | "target";
 const ALL_TRADE_LEVEL_KEYS: TradeLevelKey[] = ["entry", "stop", "target"];
@@ -452,13 +452,11 @@ export function ChartWidget({
     option.alpacaTimeframe ?? "1Min",
     extendedCandles,
   );
-  // The day's schedule goes with the Macro Releases markers: those can only
-  // sit on candles that exist, so what is still ahead is told in words.
-  const releasesOn = option.kind === "intraday" && visibleIndicators.has("Macro Releases");
-  const replayMoment = replaySession?.as_of ?? null;
-  const releases = useMemo(
-    () => (releasesOn && replayMoment ? releaseSlots(replayIndicators.releases, Date.parse(replayMoment) / 1000) : undefined),
-    [releasesOn, replayMoment, replayIndicators.releases],
+  // The schedule goes with the Macro Releases markers: those can only sit on
+  // candles that exist, this says and draws what is still ahead.
+  const releases = useReleases(
+    (option.kind === "intraday" || option.key === "1h" || option.key === "4h") && visibleIndicators.has("Macro Releases"),
+    replaySession?.as_of ?? null,
   );
   const noiseArea = useNoiseArea(
     noiseAreaOn && option.kind === "intraday" && !contract ? symbol : null,
@@ -1394,6 +1392,8 @@ export function ChartWidget({
             structureSettings={structureSettings}
             noiseArea={noiseArea}
             releases={releases}
+            releasesPlaceable={option.kind === "intraday"}
+            releasesPast={contract !== null}
             rvol={rvol}
             volumeProfile={volumeProfile}
             profileSourceBars={option.kind === "intraday" ? (usingReplayBars ? replay.bars : intraday.bars) : undefined}

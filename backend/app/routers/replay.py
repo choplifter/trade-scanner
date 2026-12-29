@@ -32,7 +32,7 @@ from app.market_data.bars import (
 )
 from app.market_data.vwap import SessionVwapState
 from app.options.occ import try_parse_occ
-from app.market_data.macro_calendar import releases_of_day
+from app.market_data.macro_calendar import releases_at
 from app.replay.engine import load_replay_engine
 from app.replay.loop import BAR_STEP, run_side_effects
 from app.replay.options_engine import day_of
@@ -413,6 +413,14 @@ async def get_replay_noise_area(symbol: str, request: Request, user: dict = Depe
     return {"symbol": symbol, "sessions": await asyncio.to_thread(chart_view, bars, as_of)}
 
 
+@router.get("/releases")
+async def get_replay_releases(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """/meta/releases as of the replay clock: no result before its minute."""
+    session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
+    as_of = datetime.fromisoformat(session["as_of"])
+    return {"releases": await releases_at(getattr(request.app.state, "macro_history", None), as_of)}
+
+
 @router.get("/indicators/{symbol}")
 async def get_replay_indicators(
     symbol: str,
@@ -440,7 +448,7 @@ async def get_replay_indicators(
         raise HTTPException(status_code=400, detail=f"Unsupported timeframe: {timeframe}")
     engine = await _engine(request, session)
     if engine is None:
-        return {"symbol": symbol.upper(), "vwap": [], "vwap_premarket": [], "indicators": [], "releases": []}
+        return {"symbol": symbol.upper(), "vwap": [], "vwap_premarket": [], "indicators": []}
 
     symbol = symbol.upper()
     as_of = datetime.fromisoformat(session["as_of"])
@@ -499,7 +507,6 @@ async def get_replay_indicators(
         "vwap": vwap_series,
         "vwap_premarket": vwap_premarket_series,
         "indicators": indicators,
-        "releases": releases_of_day(macro_events, as_of),
     }
 
 

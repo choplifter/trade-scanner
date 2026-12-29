@@ -20,6 +20,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as clock_time
 
 import httpx
 
@@ -138,22 +139,46 @@ def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
     return sorted(out, key=lambda e: (e.date, e.label))
 
 
-def releases_of_day(events: list[MacroEvent], as_of: datetime) -> list[dict]:
-    """The releases of the New York day of `as_of`, as known then: the
-    schedule and the forecasts are published ahead, a result only counts
-    from its release minute on."""
-    day = as_of.astimezone(ET).date()
+def _release_days(as_of: datetime) -> list[date]:
+    """The New York day of `as_of`, and once its session is over (or on a
+    weekend) the next weekday as well."""
+    local = as_of.astimezone(ET)
+    days = [local.date()]
+    if local.weekday() >= 5 or local.time() >= clock_time(16, 0):
+        ahead = local.date() + timedelta(days=1)
+        while ahead.weekday() >= 5:
+            ahead += timedelta(days=1)
+        days.append(ahead)
+    return days
+
+
+def releases_ahead(events: list[MacroEvent], as_of: datetime) -> list[dict]:
+    """The releases of the day of `as_of` (see _release_days), as known then:
+    the schedule and the forecasts are published ahead, a result only counts
+    from its release minute on. `opens` is 04:00 New York of the release's
+    day, when its candles begin."""
+    days = _release_days(as_of)
     return [
         {
             "t": int(e.at.timestamp()),
+            "opens": int(datetime.combine(e.at.astimezone(ET).date(), clock_time(4, 0), tzinfo=ET).timestamp()),
             "label": e.label,
             "figure": FIGURE_NAMES.get(e.label),
             "expected": e.expected,
             "actual": e.actual if e.at <= as_of else None,
         }
         for e in sorted((e for e in events if e.at is not None), key=lambda e: e.at)
-        if e.at.astimezone(ET).date() == day
+        if e.at.astimezone(ET).date() in days
     ]
+
+
+async def releases_at(history: "MacroHistory | None", as_of: datetime) -> list[dict]:
+    """releases_ahead from the app's cache; empty without one."""
+    if history is None:
+        return []
+    days = _release_days(as_of)
+    # A UTC day more: FMP dates by UTC, the days here are New York's.
+    return releases_ahead(await history.between(days[0], days[-1] + timedelta(days=1)), as_of)
 
 
 def macro_events_from_rows(
@@ -265,6 +290,10 @@ class MacroCalendar:
 HISTORY_CHUNK_DAYS = 90
 # The quarter still in progress can gain a release time FMP fills in late.
 CURRENT_CHUNK_TTL_SECONDS = 60 * 60
+# Except while a release is just out and its result not in the answer yet:
+# asked again each minute, for half an hour.
+RESULT_TTL_SECONDS = 60
+RESULT_WAIT = timedelta(minutes=30)
 # A quarter that failed for any other reason (FMP's per-minute limit, a
 # network drop) waits this long before it is asked again. Without it every
 # daily chart load re-asked every failed quarter, and the key those calls
@@ -285,11 +314,13 @@ class MacroHistory:
         *,
         now=time.monotonic,
         today=date.today,
+        clock=lambda: datetime.now(timezone.utc),
     ) -> None:
         self._api_key = api_key
         self._client = client
         self._now = now
         self._today = today
+        self._clock = clock
         self._chunks: dict[date, tuple[float, list[MacroEvent]]] = {}
         # Quarters FMP will not serve on this plan (HTTP 402 -- the free
         # tiers reach back about ten months), never asked again; and quarters
@@ -308,6 +339,11 @@ class MacroHistory:
             first += timedelta(days=HISTORY_CHUNK_DAYS)
         return starts
 
+    def _ttl(self, events: list[MacroEvent]) -> float:
+        now = self._clock()
+        waiting = any(e.at and e.expected and not e.actual and e.at <= now < e.at + RESULT_WAIT for e in events)
+        return RESULT_TTL_SECONDS if waiting else CURRENT_CHUNK_TTL_SECONDS
+
     async def between(self, start: date, end: date) -> list[MacroEvent]:
         if not self._api_key or start > end:
             return []
@@ -318,7 +354,7 @@ class MacroHistory:
                 chunk_end = chunk + timedelta(days=HISTORY_CHUNK_DAYS - 1)
                 cached = self._chunks.get(chunk)
                 settled = chunk_end < today
-                if cached is not None and (settled or self._now() - cached[0] < CURRENT_CHUNK_TTL_SECONDS):
+                if cached is not None and (settled or self._now() - cached[0] < self._ttl(cached[1])):
                     events.extend(cached[1])
                     continue
                 if chunk in self._unavailable:
