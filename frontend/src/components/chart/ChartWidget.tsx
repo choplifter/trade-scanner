@@ -26,6 +26,7 @@ import {
 import type { ChartFocus } from "../../types/screener";
 import { useHistoricalBars } from "../../hooks/useHistoricalBars";
 import { useReplayBars } from "../../hooks/useReplayBars";
+import { useReplayHistory } from "../../hooks/useReplayHistory";
 import { useReplayIndicators } from "../../hooks/useReplayIndicators";
 import { useReplaySession } from "../../hooks/useReplaySession";
 import { exitsForPosition, num } from "../../types/trading";
@@ -397,7 +398,7 @@ export function ChartWidget({
     }
   }
   // While the logged-in user has a replay session, the chart switches its
-  // *intraday* bars (1m/3m/5m/15m -- a 3m chart shows the 5m bars, see the
+  // bars (1m/3m/5m/15m -- a 3m chart shows the 5m bars, see the
   // aggregateBars call below; the others are clean multiples of replay's native
   // 5-minute resolution via aggregateBars below) to the clipped-to-as_of
   // replay source instead of live data -- see routers/replay.py's
@@ -406,9 +407,9 @@ export function ChartWidget({
   // first request (ReplayEngine.ensure_bars), so SPY from the watchlist
   // replays without having been named at start. Only the ranked scanner
   // rows keep the session's universe. Historical-kind timeframes (1h and up)
-  // keep showing real live data regardless: building those from 5-minute
-  // bars would need multi-day aggregation this doesn't have, and there's
-  // little use for a weekly candle while replaying a single session.
+  // show the candles complete at the replay clock (useReplayHistory), 1h and
+  // 4h with the forming one built from the 5-minute bars. They used to stay
+  // live, which put today's price and levels beside the replayed day's.
   //
   // An option contract replays whenever a session is active at all: its
   // 1-minute premium bars for the replayed day come from the same
@@ -423,7 +424,7 @@ export function ChartWidget({
   // show the same data the fill priced against.
   const replaySession = useReplaySession();
   const isReplaySymbol = !!symbol && !!replaySession;
-  const usingReplayBars = isReplaySymbol && option.kind === "intraday";
+  const usingReplayBars = isReplaySymbol;
   const intraday = useChartFeed(usingReplayBars ? null : symbol, option.kind === "intraday");
   // The structure as TradingView draws it with extended hours shown needs an
   // 1h or 4h chart's premarket candles too; the Strat needs them gone.
@@ -431,11 +432,22 @@ export function ChartWidget({
     (option.key === "1h" || option.key === "4h") && marketStructure && structureSettings.extendedHours && !strat && !contract;
   const historical = useHistoricalBars(
     symbol,
-    option.kind === "historical" && !(contract && replaySession) ? (option.alpacaTimeframe ?? null) : null,
+    option.kind === "historical" && !usingReplayBars ? (option.alpacaTimeframe ?? null) : null,
     extendedCandles,
   );
   const replay = useReplayBars(usingReplayBars ? symbol : null, replaySession?.as_of ?? null);
-  const replayIndicators = useReplayIndicators(usingReplayBars && !contract ? symbol : null, replaySession?.as_of ?? null);
+  const replayHistory = useReplayHistory(
+    usingReplayBars && !contract ? symbol : null,
+    option.kind === "historical" ? (option.alpacaTimeframe ?? null) : null,
+    replaySession?.as_of ?? null,
+    extendedCandles,
+  );
+  const replayIndicators = useReplayIndicators(
+    usingReplayBars && !contract ? symbol : null,
+    replaySession?.as_of ?? null,
+    option.alpacaTimeframe ?? "1Min",
+    extendedCandles,
+  );
   // Any optionable underlying has a GEX reading now -- the backend computes
   // one on request rather than only for a fixed list. Skipped while the
   // chart shows a contract's premium: the walls belong to the underlying's
@@ -709,27 +721,27 @@ export function ChartWidget({
     [symbolInfo.info, symbol],
   );
 
-  // An hour chart's newest candles, kept up by the minute feed. A premium
-  // chart polls its own.
+  // An hour chart's newest candles, kept up by the minute feed (by the
+  // replayed bars in a replay). A premium chart polls its own.
+  const historyHeld = usingReplayBars ? replayHistory.bars : historical.bars;
+  const newestBars = usingReplayBars ? replay.bars : intraday.bars;
   const historicalBars = useMemo(
     () =>
       contract || option.kind !== "historical"
-        ? historical.bars
-        : withLiveCandles(historical.bars, intraday.bars, option.alpacaTimeframe ?? "", extendedCandles),
-    [historical.bars, intraday.bars, contract, option, extendedCandles],
+        ? historyHeld
+        : withLiveCandles(historyHeld, newestBars, option.alpacaTimeframe ?? "", extendedCandles),
+    [historyHeld, newestBars, contract, option, extendedCandles],
   );
-  const historicalVwap = useMemo(
-    () => (historicalBars === historical.bars ? historical.vwap : historicalBars.map(() => null)),
-    [historicalBars, historical.bars, historical.vwap],
-  );
+  const historicalVwap = useMemo(() => historicalBars.map(() => null), [historicalBars]);
   // Its own memo: a new list has CandleChart redraw every price line, and
   // the candles above change with every trade.
+  const historyIndicators = usingReplayBars ? replayIndicators.indicators : historical.indicators;
   const historicalIndicators = useMemo(
     () =>
-      historical.indicators.filter(
+      historyIndicators.filter(
         (i) => i.kind === "level" || i.kind === "series" || i.kind === "oscillator" || i.kind === "marker",
       ),
-    [historical.indicators],
+    [historyIndicators],
   );
 
   const aggregated = useMemo(() => {
@@ -861,22 +873,20 @@ export function ChartWidget({
 
   // Prefers the finer-grained live feed's own latest tick over the
   // (possibly coarser-aggregated) displayed series, same as before replay
-  // existed -- except while replaying, where there is no finer-grained
-  // source than displayed.bars itself (replay's native resolution is
-  // already 5 minutes).
+  // existed. While replaying, the finest source is the 5-minute bars.
   const lastPrice =
-    (!usingReplayBars ? intraday.bars[intraday.bars.length - 1]?.c : undefined) ??
+    newestBars[newestBars.length - 1]?.c ??
     displayed.bars[displayed.bars.length - 1]?.c ??
     null;
 
-  const activeFeed = option.kind === "intraday" ? (usingReplayBars ? replay : intraday) : historical;
+  const activeFeed = option.kind === "intraday" ? (usingReplayBars ? replay : intraday) : usingReplayBars ? replayHistory : historical;
   const noBarsYet =
     option.kind === "intraday" && !activeFeed.loading && activeFeed.bars.length === 0 && !activeFeed.error;
   const noHistoricalData =
     option.kind === "historical" &&
-    !historical.loading &&
-    historical.bars.length === 0 &&
-    !historical.error;
+    !activeFeed.loading &&
+    activeFeed.bars.length === 0 &&
+    !activeFeed.error;
 
   // Built as a value rather than returned directly, so fullscreen can
   // portal this exact tree to document.body instead of mounting a second

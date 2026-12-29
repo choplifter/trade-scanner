@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 
 from app.alpaca.client import AlpacaClients
 from app.core.config import Settings
-from app.replay.engine import ReplayEngineCache, load_replay_engine
+from app.replay.engine import ReplayEngineCache
 from app.replay.store import ReplayStore
 from app.options.sim_monitor import check_sim_triggers
 from app.trading.sim.broker import SimBroker
@@ -128,13 +128,9 @@ async def _advance_one(
     settings: Settings,
     wiring: OptionsWiring | None = None,
 ) -> None:
-    engine = engines.get(user_id)
+    engine = await engines.for_session(clients, session)
     if engine is None:
-        # Resident cache lost (server restart, or this session was started
-        # by a prior process) -- rebuild from the persisted session row
-        # rather than failing the tick silently.
-        engine = await load_replay_engine(clients, session["symbols"], session["lookback_days"])
-        engines.put(user_id, engine)
+        return
 
     as_of = datetime.fromisoformat(session["as_of"]) + BAR_STEP
     if engine.end is not None and as_of > engine.end:

@@ -25,23 +25,28 @@ const EMPTY: Omit<ReplayIndicatorsState, "loading" | "error"> = {
  * unlike the bars fetch which is a cheap in-memory slice -- see
  * getReplayIndicators.
  */
-export function useReplayIndicators(symbol: string | null, asOf: string | null): ReplayIndicatorsState {
+export function useReplayIndicators(
+  symbol: string | null,
+  asOf: string | null,
+  timeframe = "1Min",
+  extended = false,
+): ReplayIndicatorsState {
   const [state, setState] = useState<Omit<ReplayIndicatorsState, "loading" | "error">>(EMPTY);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A stale set of indicators from the previous symbol must not linger
-  // while the new one's first fetch is in flight.
+  // A stale set of indicators from the previous symbol or timeframe must
+  // not linger while the new one's first fetch is in flight.
   useEffect(() => {
     setState(EMPTY);
     setError(null);
-  }, [symbol]);
+  }, [symbol, timeframe]);
 
   useEffect(() => {
     if (!symbol || !asOf) return;
     let cancelled = false;
     setLoading((current) => current || state.indicators.length === 0);
-    getReplayIndicators(symbol)
+    getReplayIndicators(symbol, timeframe, extended)
       .then((res) => {
         if (cancelled) return;
         setState({ vwap: res.vwap, vwapPremarket: res.vwap_premarket, indicators: res.indicators });
@@ -60,7 +65,7 @@ export function useReplayIndicators(symbol: string | null, asOf: string | null):
     // Deliberately not depending on `state` here: it's read only to seed the
     // initial loading flag for a fetch already triggered by symbol/asOf --
     // adding it would refetch on every update this same effect just produced.
-  }, [symbol, asOf]);
+  }, [symbol, asOf, timeframe, extended]);
 
   return { ...state, loading, error };
 }

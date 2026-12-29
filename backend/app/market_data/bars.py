@@ -1,7 +1,7 @@
 import asyncio
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 
 from alpaca.data.enums import Adjustment
 from alpaca.data.requests import OptionBarsRequest, StockBarsRequest
@@ -250,7 +250,20 @@ def _historical_cache_put(symbol: str, timeframe_key: str, bars: list) -> None:
     _historical_cache[(symbol, timeframe_key)] = (time.monotonic(), bars)
 
 
-async def get_historical_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
+def _history_window(timeframe_key: str, until: date | None) -> tuple[datetime, datetime | None]:
+    """(start, end) of a history fetch. `until` is a replayed ET date: the
+    same lookback, counted back from the end of that day instead of now."""
+    lookback = HISTORICAL_TIMEFRAMES[timeframe_key][1]
+    if until is None:
+        return datetime.now(timezone.utc) - lookback, None
+    end = datetime.combine(until + timedelta(days=1), dt_time(0), tzinfo=ET)
+    # The feed refuses a range that reaches past now (a replay of today).
+    return end - lookback, end if end <= datetime.now(timezone.utc) else None
+
+
+async def get_historical_bars(
+    clients: AlpacaClients, symbol: str, timeframe_key: str, until: date | None = None
+) -> list:
     """Native-resolution historical bars for one of HISTORICAL_TIMEFRAMES'
     keys (1Hour/4Hour/1Day/1Week/1Month). No VWAP -- it's not a
     same-session concept once a bar spans more than one session.
@@ -269,21 +282,29 @@ async def get_historical_bars(clients: AlpacaClients, symbol: str, timeframe_key
     a step at the join between them. get_daily_bars_multi and
     get_5m_bars_multi already use SPLIT for the same reason this one now
     does.
+
+    `until`: the history as a replay of that date needs it, the whole day
+    included -- the caller clips it to the replay clock.
     """
-    cached = _historical_cache_get(symbol, timeframe_key)
+    cache_key = timeframe_key if until is None else f"{timeframe_key}@{until}"
+    cached = _historical_cache_get(symbol, cache_key)
     if cached is not None:
         return cached
     return await _shared_fetch(
-        (timeframe_key, symbol), lambda: _fetch_historical_bars(clients, symbol, timeframe_key)
+        (cache_key, symbol), lambda: _fetch_historical_bars(clients, symbol, timeframe_key, cache_key, until)
     )
 
 
-async def _fetch_historical_bars(clients: AlpacaClients, symbol: str, timeframe_key: str) -> list:
-    alpaca_timeframe, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
+async def _fetch_historical_bars(
+    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str, until: date | None
+) -> list:
+    alpaca_timeframe, _ = HISTORICAL_TIMEFRAMES[timeframe_key]
+    start, end = _history_window(timeframe_key, until)
     request = StockBarsRequest(
         symbol_or_symbols=symbol,
         timeframe=alpaca_timeframe,
-        start=datetime.now(timezone.utc) - lookback,
+        start=start,
+        end=end,
         feed=clients.feed,
         adjustment=Adjustment.SPLIT,
     )
@@ -291,7 +312,7 @@ async def _fetch_historical_bars(clients: AlpacaClients, symbol: str, timeframe_
     bars = bar_set.data.get(symbol, [])
     # The cached list is handed to every later caller as-is -- callers read
     # bars, they do not own them.
-    _historical_cache_put(symbol, timeframe_key, bars)
+    _historical_cache_put(symbol, cache_key, bars)
     return bars
 
 
@@ -498,37 +519,37 @@ def extended_hours(sessions: dict[date, tuple[datetime, datetime]]) -> dict[date
 
 
 async def get_rth_session_bars(
-    clients: AlpacaClients, symbol: str, timeframe_key: str, extended: bool = False
+    clients: AlpacaClients, symbol: str, timeframe_key: str, extended: bool = False, until: date | None = None
 ) -> list:
     """1Hour/4Hour candles of the regular session, opening at the bell (see
     RTH_SESSION_TIMEFRAMES), over the same lookback and cache as
     get_historical_bars. `extended` counts them from 04:00 to 20:00 ET
-    instead: 4h candles at 04:00, 08:00, 12:00 and 16:00."""
-    cache_key = f"{timeframe_key}:{'extended' if extended else 'rth'}"
+    instead: 4h candles at 04:00, 08:00, 12:00 and 16:00. `until` as there."""
+    cache_key = f"{timeframe_key}:{'extended' if extended else 'rth'}" + (f"@{until}" if until else "")
     cached = _historical_cache_get(symbol, cache_key)
     if cached is not None:
         return cached
     return await _shared_fetch(
-        (cache_key, symbol), lambda: _fetch_rth_session_bars(clients, symbol, timeframe_key, cache_key, extended)
+        (cache_key, symbol), lambda: _fetch_rth_session_bars(clients, symbol, timeframe_key, cache_key, extended, until)
     )
 
 
 async def _fetch_rth_session_bars(
-    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str, extended: bool
+    clients: AlpacaClients, symbol: str, timeframe_key: str, cache_key: str, extended: bool, until: date | None
 ) -> list:
-    _, lookback = HISTORICAL_TIMEFRAMES[timeframe_key]
-    start = datetime.now(timezone.utc) - lookback
+    start, end = _history_window(timeframe_key, until)
     request = StockBarsRequest(
         symbol_or_symbols=symbol,
         timeframe=_HALF_HOUR,
         start=start,
+        end=end,
         feed=clients.feed,
         adjustment=Adjustment.SPLIT,
     )
     bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
     raw = bar_set.data.get(symbol, [])
     sessions = await asyncio.to_thread(
-        sessions_between, start.astimezone(ET).date(), datetime.now(ET).date()
+        sessions_between, start.astimezone(ET).date(), until or datetime.now(ET).date()
     )
     if extended:
         sessions = extended_hours(sessions)

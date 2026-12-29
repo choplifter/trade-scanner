@@ -261,9 +261,32 @@ class ReplayEngineCache:
 
     def __init__(self) -> None:
         self._by_user: dict[int, ReplayEngine] = {}
+        self._loading: dict[int, asyncio.Lock] = {}
 
     def get(self, user_id: int) -> ReplayEngine | None:
         return self._by_user.get(user_id)
+
+    async def for_session(self, clients: AlpacaClients, session: dict) -> ReplayEngine | None:
+        """The session's engine, rebuilt from its stored row when the process
+        that held it is gone. Without this a paused session was empty after a
+        backend restart until played, and orders were priced live meanwhile.
+        None when the bars cannot be fetched; the next request tries again."""
+        user_id = session["user_id"]
+        engine = self.get(user_id)
+        if engine is not None:
+            return engine
+        # A dashboard asks for several things at once; one of them loads.
+        async with self._loading.setdefault(user_id, asyncio.Lock()):
+            engine = self.get(user_id)
+            if engine is not None:
+                return engine
+            try:
+                engine = await load_replay_engine(clients, session["symbols"], session["lookback_days"])
+            except Exception:
+                logger.exception("Replay engine reload failed for user %s", user_id)
+                return None
+            self.put(user_id, engine)
+            return engine
 
     def put(self, user_id: int, engine: ReplayEngine) -> None:
         self._by_user[user_id] = engine

@@ -11,22 +11,30 @@ every endpoint that touches an engine (start/state) -- there is no
 import asyncio
 import logging
 from bisect import bisect_right
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import pandas as pd
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.auth.dependency import get_current_user
 from app.indicators.context import build_context
 from app.indicators.loader import run_indicators
 from app.routers.symbols import market_context
-from app.market_data.bars import get_historical_bars
+from app.market_data.bars import (
+    HISTORICAL_TIMEFRAMES,
+    RTH_SESSION_TIMEFRAMES,
+    extended_day_only,
+    get_historical_bars,
+    get_rth_session_bars,
+)
 from app.market_data.vwap import SessionVwapState
 from app.options.occ import try_parse_occ
 from app.replay.engine import load_replay_engine
 from app.replay.loop import BAR_STEP, run_side_effects
 from app.replay.options_engine import day_of
+from app.services.market_clock import ET
 from app.trading.sim.options_service import replay_quote_source
 from app.routers.symbols import _bar_to_dict
 
@@ -84,7 +92,7 @@ async def _after_move(request: Request, user_id: int, session: dict | None) -> N
     if session is None:
         return
     state = request.app.state
-    engine = state.replay_engines.get(user_id)
+    engine = await state.replay_engines.for_session(state.alpaca_clients, session)
     if engine is None:
         return
     try:
@@ -107,8 +115,13 @@ def _session_or_404(session: dict | None) -> dict:
     return session
 
 
+async def _engine(request: Request, session: dict):
+    state = request.app.state
+    return await state.replay_engines.for_session(state.alpaca_clients, session)
+
+
 async def _state_payload(request: Request, session: dict) -> dict:
-    engine = request.app.state.replay_engines.get(session["user_id"])
+    engine = await _engine(request, session)
     settings = request.app.state.settings
     views = None
     if engine is not None:
@@ -244,7 +257,7 @@ async def step_replay(body: StepRequest, request: Request, user: dict = Depends(
     playing when the user stepped.
     """
     session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
-    engine = request.app.state.replay_engines.get(user["id"])
+    engine = await _engine(request, session)
     as_of = datetime.fromisoformat(session["as_of"])
     new_as_of = _stepped_as_of(
         as_of, body.direction, engine.start if engine else None, engine.end if engine else None
@@ -274,14 +287,13 @@ async def get_replay_bars(symbol: str, request: Request, user: dict = Depends(ge
     (ReplayEngine.ensure_bars), so any symbol the user selects replays --
     the chart no longer depends on it having been named at /start.
 
-    Empty rather than a 404/502 when the session exists but has no
-    resident engine (e.g. right after a server restart, before the pacing
-    loop or another request has reloaded it) or the symbol has no bars in
+    Empty rather than a 404/502 when the session's engine could not be
+    loaded (see ReplayEngineCache.for_session) or the symbol has no bars in
     the range -- same "nothing to show yet, not an error" convention
     _state_payload's own `views: null` uses.
     """
     session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
-    engine = request.app.state.replay_engines.get(user["id"])
+    engine = await _engine(request, session)
     if engine is None:
         return {"symbol": symbol.upper(), "bars": []}
     as_of = datetime.fromisoformat(session["as_of"])
@@ -318,20 +330,82 @@ async def _ensure_replay_bars(request: Request, engine, session: dict, symbol: s
         logger.exception("Replay bars fetch failed for %s outside the session", symbol)
 
 
+async def _no_bars() -> list:
+    return []
+
+
 def _clip_to_as_of(bars: list, as_of: datetime) -> list:
     """`bars` (chronological, like every Alpaca bar list here) truncated to
     what was already knowable at `as_of` -- the same bisect_right approach
     ReplayEngine.bars_up_to uses for its own 5-minute bars, applied here to
-    the weekly/monthly/hourly bars fetched fresh below. Without this, a
-    weekly/monthly/hourly bar dated after the replayed moment (they're
+    the weekly/monthly bars fetched fresh below. Without this, a
+    weekly/monthly bar dated after the replayed moment (they're
     fetched live, unbounded by the replay clock) would leak into an
     indicator as something already known."""
     times = [b.timestamp for b in bars]
     return bars[: bisect_right(times, as_of)]
 
 
+# From a candle's timestamp to its end. A day's is midnight ET and it is
+# done at the close; a week's is its Monday.
+_CANDLE_SPAN = {
+    "1Hour": timedelta(hours=1),
+    "4Hour": timedelta(hours=4),
+    "1Day": timedelta(hours=16),
+    "1Week": timedelta(days=4, hours=16),
+    "1Month": pd.DateOffset(months=1),
+}
+
+
+def _completed_by(bars: list, timeframe: str, as_of: datetime) -> list:
+    """The candles that had ended at `as_of`. Not _clip_to_as_of: a 10:00
+    hour candle fetched today knows the price of 10:59, so at 10:05 its
+    timestamp is past and its close is the future."""
+    span = _CANDLE_SPAN[timeframe]
+    return [b for b in bars if pd.Timestamp(b.timestamp) + span <= as_of]
+
+
+async def _replay_history(clients, symbol: str, timeframe: str, extended: bool, as_of: datetime) -> list:
+    """The completed candles of an hour-or-longer chart at the replay clock,
+    cut as /symbols/{symbol}/bars cuts the live ones."""
+    until = as_of.astimezone(ET).date()
+    if timeframe in RTH_SESSION_TIMEFRAMES and not (extended and timeframe == "1Hour"):
+        bars = await get_rth_session_bars(clients, symbol, timeframe, extended, until)
+    else:
+        bars = await get_historical_bars(clients, symbol, timeframe, until)
+        if timeframe == "1Hour":
+            bars = extended_day_only(bars)
+    return _completed_by(bars, timeframe, as_of)
+
+
+@router.get("/history/{symbol}")
+async def get_replay_history(
+    symbol: str,
+    request: Request,
+    timeframe: str = Query(),
+    extended: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """The candles of a 1Hour..1Month chart that were complete at the replay
+    clock. The one still forming is left out: on the hour frames the chart
+    builds it from the replayed 5-minute bars (utils/liveCandles there)."""
+    session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
+    if timeframe not in HISTORICAL_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"Unsupported timeframe: {timeframe}")
+    as_of = datetime.fromisoformat(session["as_of"])
+    symbol = symbol.upper()
+    bars = await _replay_history(request.app.state.alpaca_clients, symbol, timeframe, extended, as_of)
+    return {"symbol": symbol, "bars": [_bar_to_dict(b) for b in bars]}
+
+
 @router.get("/indicators/{symbol}")
-async def get_replay_indicators(symbol: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
+async def get_replay_indicators(
+    symbol: str,
+    request: Request,
+    timeframe: str = Query(default="1Min"),
+    extended: bool = Query(default=False),
+    user: dict = Depends(get_current_user),
+) -> dict:
     """VWAP + the same reference-line/overlay indicators the live chart
     draws (see app.indicators.loader.run_indicators), computed against this
     replay session's bars instead of a live poll.
@@ -347,7 +421,9 @@ async def get_replay_indicators(symbol: str, request: Request, user: dict = Depe
     before reaching them, rather than trusting real wall-clock "now".
     """
     session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
-    engine = request.app.state.replay_engines.get(user["id"])
+    if timeframe != "1Min" and timeframe not in HISTORICAL_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"Unsupported timeframe: {timeframe}")
+    engine = await _engine(request, session)
     if engine is None:
         return {"symbol": symbol.upper(), "vwap": [], "vwap_premarket": [], "indicators": []}
 
@@ -357,26 +433,29 @@ async def get_replay_indicators(symbol: str, request: Request, user: dict = Depe
     minute_bars = engine.bars_up_to(symbol, as_of)
 
     clients = request.app.state.alpaca_clients
-    weekly_bars, monthly_bars, hourly_bars = await asyncio.gather(
+    weekly_bars, monthly_bars, hourly_bars, chart_bars = await asyncio.gather(
         get_historical_bars(clients, symbol, "1Week"),
         get_historical_bars(clients, symbol, "1Month"),
-        get_historical_bars(clients, symbol, "1Hour"),
+        # Counted back from the replayed day, as a chart of that day had it.
+        get_historical_bars(clients, symbol, "1Hour", as_of.astimezone(ET).date()),
+        _no_bars() if timeframe == "1Min" else _replay_history(clients, symbol, timeframe, extended, as_of),
     )
     weekly_bars = _clip_to_as_of(weekly_bars, as_of)
     monthly_bars = _clip_to_as_of(monthly_bars, as_of)
-    hourly_bars = _clip_to_as_of(hourly_bars, as_of)
+    hourly_bars = _completed_by(hourly_bars, "1Hour", as_of)
 
     # Both indicators reading these drop whatever lies after as_of, so a
     # replayed session never shows a yield move or release it had not seen.
-    ten_year, macro_events = await market_context(request.app.state, "1Min", minute_bars)
+    ten_year, macro_events = await market_context(request.app.state, timeframe, chart_bars or minute_bars)
     ctx = build_context(
         symbol,
         minute_bars,
         weekly_bars,
         monthly_bars,
-        "1Min",
+        timeframe,
         hourly_bars,
         as_of=as_of,
+        chart_bars=None if timeframe == "1Min" else chart_bars,
         ten_year=ten_year,
         macro_events=macro_events,
     )

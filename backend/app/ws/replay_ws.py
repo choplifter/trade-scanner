@@ -46,11 +46,18 @@ async def replay_ws(websocket: WebSocket) -> None:
             if msg_type == "subscribe":
                 await manager.subscribe(topic, websocket)
                 session = await replay_store.get(user_id)
-                engine = replay_engines.get(user_id)
-                if session is not None and engine is not None:
+                if session is not None:
+                    # The session's own clock even without rows: the client
+                    # sets its clock from this message, and "now" here put
+                    # every replayed chart on today.
                     as_of = datetime.fromisoformat(session["as_of"])
-                    rows = engine.snapshot_views(as_of, websocket.app.state.settings.scanner_min_dollar_volume).get(
-                        scanner, []
+                    engine = await replay_engines.for_session(websocket.app.state.alpaca_clients, session)
+                    rows = (
+                        engine.snapshot_views(as_of, websocket.app.state.settings.scanner_min_dollar_volume).get(
+                            scanner, []
+                        )
+                        if engine is not None
+                        else []
                     )
                     await websocket.send_json(replay_update_payload(scanner, as_of, rows))
                 else:

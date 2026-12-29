@@ -52,7 +52,7 @@ async def _replay_seam(request: Request, user_id: int):
     session = await replay_store.get(user_id)
     if session is None:
         return None
-    engine = replay_engines.get(user_id)
+    engine = await replay_engines.for_session(request.app.state.alpaca_clients, session)
     if engine is None:
         return None
     return (engine, datetime.fromisoformat(session["as_of"]))

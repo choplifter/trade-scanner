@@ -124,6 +124,14 @@ export function getReplayBars(symbol: string): Promise<{ symbol: string; bars: B
   return getJson<{ symbol: string; bars: Bar[] }>(`/replay/bars/${encodeURIComponent(symbol)}`);
 }
 
+/** The candles of a 1Hour..1Month chart that were complete at the replay
+ * clock. */
+export function getReplayHistory(symbol: string, timeframe: string, extended: boolean): Promise<{ symbol: string; bars: Bar[] }> {
+  return getJson<{ symbol: string; bars: Bar[] }>(
+    `/replay/history/${encodeURIComponent(symbol)}?timeframe=${timeframe}${extended ? "&extended=true" : ""}`,
+  );
+}
+
 export interface ReplayIndicatorsResponse {
   symbol: string;
   vwap: (number | null)[];
@@ -137,8 +145,10 @@ export interface ReplayIndicatorsResponse {
  * call rather than folded into getReplayBars: this one costs real Alpaca
  * calls for weekly/monthly/hourly bars, so it doesn't need to be refetched
  * on every clock tick as eagerly as the candles themselves. */
-export function getReplayIndicators(symbol: string): Promise<ReplayIndicatorsResponse> {
-  return getJson<ReplayIndicatorsResponse>(`/replay/indicators/${encodeURIComponent(symbol)}`);
+export function getReplayIndicators(symbol: string, timeframe = "1Min", extended = false): Promise<ReplayIndicatorsResponse> {
+  return getJson<ReplayIndicatorsResponse>(
+    `/replay/indicators/${encodeURIComponent(symbol)}?timeframe=${timeframe}${extended ? "&extended=true" : ""}`,
+  );
 }
 
 export function stopReplay(): Promise<{ stopped: boolean }> {
