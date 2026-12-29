@@ -34,7 +34,7 @@ from app.market_data.vwap import SessionVwapState
 from app.options.occ import try_parse_occ
 from app.market_data.macro_calendar import releases_at
 from app.replay.engine import load_replay_engine
-from app.replay.loop import BAR_STEP, run_side_effects
+from app.replay.loop import BAR_STEP, broadcast_views, run_side_effects
 from app.replay.options_engine import day_of
 from app.scanners.noise_area_study import chart_view
 from app.services.market_clock import ET
@@ -98,11 +98,13 @@ async def _after_move(request: Request, user_id: int, session: dict | None) -> N
     engine = await state.replay_engines.for_session(state.alpaca_clients, session)
     if engine is None:
         return
+    as_of = datetime.fromisoformat(session["as_of"])
     try:
+        await broadcast_views(user_id, engine, as_of, state.connection_manager, state.settings)
         await run_side_effects(
             user_id,
             engine,
-            datetime.fromisoformat(session["as_of"]),
+            as_of,
             state.sim_store,
             state.alpaca_clients,
             state.settings,
@@ -150,6 +152,7 @@ async def start_replay(body: StartRequest, request: Request, user: dict = Depend
         raise HTTPException(status_code=503, detail="Alpaca credentials are required to fetch historical bars")
 
     symbols = [s.strip().upper() for s in body.symbols if s.strip()]
+    hand_picked = bool(symbols)
     if not symbols:
         # No explicit list -- replay the real "stocks in play" for this date,
         # as the live scanner actually recorded them (see
@@ -192,6 +195,7 @@ async def start_replay(body: StartRequest, request: Request, user: dict = Depend
         lookback_days,
         as_of.isoformat(),
         body.speed,
+        hand_picked=hand_picked,
     )
     return await _state_payload(request, session)
 

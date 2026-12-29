@@ -117,6 +117,16 @@ async def run_side_effects(
         logger.exception("Replay options side effects failed for user %s", user_id)
 
 
+async def broadcast_views(user_id: int, engine, as_of: datetime, manager: ConnectionManager, settings: Settings) -> None:
+    """The replayed rows at the clock's new place, to whoever shows them --
+    after a pacing tick and after a manual seek or step alike."""
+    views = engine.snapshot_views(as_of, settings.scanner_min_dollar_volume)
+    for scanner, rows in views.items():
+        topic = topic_for(user_id, scanner)
+        if manager.has_subscribers(topic):
+            await manager.broadcast(topic, replay_update_payload(scanner, as_of, rows))
+
+
 async def _advance_one(
     user_id: int,
     session: dict,
@@ -141,11 +151,7 @@ async def _advance_one(
 
     await replay_store.update(user_id, as_of=as_of.isoformat())
 
-    views = engine.snapshot_views(as_of, settings.scanner_min_dollar_volume)
-    for scanner, rows in views.items():
-        topic = topic_for(user_id, scanner)
-        if manager.has_subscribers(topic):
-            await manager.broadcast(topic, replay_update_payload(scanner, as_of, rows))
+    await broadcast_views(user_id, engine, as_of, manager, settings)
 
     await run_side_effects(user_id, engine, as_of, sim_store, clients, settings, wiring)
 

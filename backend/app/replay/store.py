@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS replay_sessions (
     playing INTEGER NOT NULL DEFAULT 0,
     speed REAL NOT NULL DEFAULT 1.0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    hand_picked INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -42,6 +43,8 @@ def _row_to_session(row: sqlite3.Row) -> dict:
     except (TypeError, ValueError):
         d["symbols"] = []
     d["playing"] = bool(d["playing"])
+    # The user named the symbols, rather than replaying the day's stocks in play.
+    d["hand_picked"] = bool(d["hand_picked"])
     return d
 
 
@@ -58,6 +61,9 @@ class ReplayStore:
     def _init_schema_sync(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            present = {row[1] for row in conn.execute("PRAGMA table_info(replay_sessions)")}
+            if "hand_picked" not in present:
+                conn.execute("ALTER TABLE replay_sessions ADD COLUMN hand_picked INTEGER NOT NULL DEFAULT 0")
 
     async def init_schema(self) -> None:
         await asyncio.to_thread(self._init_schema_sync)
@@ -74,28 +80,30 @@ class ReplayStore:
         as_of: str,
         speed: float,
         now: str,
+        hand_picked: bool,
     ) -> dict:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO replay_sessions "
                 "(user_id, symbols, start_date, end_date, lookback_days, as_of, playing, speed, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?) "
+                "created_at, updated_at, hand_picked) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) "
                 "ON CONFLICT(user_id) DO UPDATE SET "
                 "symbols = excluded.symbols, start_date = excluded.start_date, "
                 "end_date = excluded.end_date, lookback_days = excluded.lookback_days, "
                 "as_of = excluded.as_of, playing = 0, speed = excluded.speed, "
-                "updated_at = excluded.updated_at",
-                (user_id, json.dumps(symbols), start_date, end_date, lookback_days, as_of, speed, now, now),
+                "updated_at = excluded.updated_at, hand_picked = excluded.hand_picked",
+                (user_id, json.dumps(symbols), start_date, end_date, lookback_days, as_of, speed, now, now, int(hand_picked)),
             )
             row = conn.execute("SELECT * FROM replay_sessions WHERE user_id = ?", (user_id,)).fetchone()
         return _row_to_session(row)
 
     async def start(
-        self, user_id: int, symbols: list[str], start_date: str, end_date: str, lookback_days: int, as_of: str, speed: float = 1.0
+        self, user_id: int, symbols: list[str], start_date: str, end_date: str, lookback_days: int, as_of: str, speed: float = 1.0,
+        hand_picked: bool = False,
     ) -> dict:
         return await asyncio.to_thread(
             self._start_sync, user_id, symbols, start_date, end_date, lookback_days, as_of, speed,
-            datetime.now(UTC).isoformat(),
+            datetime.now(UTC).isoformat(), hand_picked,
         )
 
     def _get_sync(self, user_id: int) -> dict | None:

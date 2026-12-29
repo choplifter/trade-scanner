@@ -5,6 +5,8 @@ import type { ScannerRow } from "./alpaca";
 export interface ReplaySession {
   user_id: number;
   symbols: string[];
+  /** The user named the symbols, rather than replaying the day's stocks in play. */
+  hand_picked: boolean;
   start_date: string;
   end_date: string;
   lookback_days: number;

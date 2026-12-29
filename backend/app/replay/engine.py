@@ -47,6 +47,7 @@ from app.market_data.bars import get_daily_bars_multi
 from app.market_data.volume_profile import DEFAULT_REFERENCE_SYMBOL, build_fraction_curve
 from app.scanners.backtest import _WARMUP_CALENDAR_PADDING_DAYS, _HistoricalNews
 from app.scanners.bar_cache import DEFAULT_CACHE_DIR, get_cached_5m_bars_multi
+from app.services.market_clock import ET
 from app.scanners.engine import _rank_gainers, _rank_losers, _rank_most_active
 from app.scanners.intraday_backtest import build_rows_by_timestamp, previous_closes
 from app.scanners.rvol_backtest import trailing_avg_daily_volume
@@ -112,6 +113,13 @@ class ReplayEngine:
         )
         self._rows_by_ts = rows_by_ts
         self.timestamps: list[datetime] = sorted(rows_by_ts)
+        # Per symbol, for symbol_rows: a quiet symbol has no row at every bar.
+        self._rows_by_symbol: dict[str, tuple[list[datetime], list]] = {s: ([], []) for s in bars_by_symbol}
+        for ts in self.timestamps:
+            for row in rows_by_ts[ts]:
+                times, rows = self._rows_by_symbol[row.symbol]
+                times.append(ts)
+                rows.append(row)
         if not self.timestamps:
             logger.warning(
                 "ReplayEngine built with zero usable timestamps -- likely too few symbols had both "
@@ -142,8 +150,20 @@ class ReplayEngine:
         ts = self._at_or_before(as_of)
         return self._rows_by_ts[ts] if ts is not None else []
 
+    def symbol_rows(self, as_of: datetime) -> list[ScannerRow]:
+        """Every session symbol in the order given at /start, unranked and
+        unfiltered, as of its last bar of the replayed day. One that has not
+        traded yet that day is left out."""
+        day = as_of.astimezone(ET).date()
+        out = []
+        for times, rows in self._rows_by_symbol.values():
+            i = bisect_right(times, as_of) - 1
+            if i >= 0 and times[i].astimezone(ET).date() == day:
+                out.append(_row_to_scanner_row(rows[i]))
+        return out
+
     def snapshot_views(self, as_of: datetime, min_dollar_volume: float) -> dict[str, list[ScannerRow]]:
-        """The three fixed live views, as they would have read at `as_of` --
+        """symbol_rows as "symbols", and the three fixed live views, as they would have read at `as_of` --
         or the nearest bar at or before it, since as_of rarely lands exactly
         on a 5-minute boundary. Empty lists before the first available
         timestamp or once bars run out, not an error: a replay clock can
@@ -151,8 +171,9 @@ class ReplayEngine:
         """
         cohort = self._cohort(as_of)
         if not cohort:
-            return {"gainers": [], "losers": [], "most_active": []}
+            return {"symbols": [], "gainers": [], "losers": [], "most_active": []}
         return {
+            "symbols": self.symbol_rows(as_of),
             "gainers": [_row_to_scanner_row(r) for r in _rank_gainers(cohort, _NO_NEWS, min_dollar_volume)],
             "losers": [_row_to_scanner_row(r) for r in _rank_losers(cohort, _NO_NEWS, min_dollar_volume)],
             "most_active": [

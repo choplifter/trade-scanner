@@ -95,7 +95,7 @@ def test_snapshot_views_empty_before_the_first_timestamp():
     engine = _engine(bars)
     before = engine.timestamps[0] - timedelta(days=1)
     views = engine.snapshot_views(before, min_dollar_volume=0.0)
-    assert views == {"gainers": [], "losers": [], "most_active": []}
+    assert views == {"symbols": [], "gainers": [], "losers": [], "most_active": []}
 
 
 def test_reference_price_and_day_high_match_the_ranked_row():
@@ -148,7 +148,7 @@ def test_empty_bars_yield_no_timestamps_and_empty_views():
     assert engine.timestamps == []
     assert engine.start is None and engine.end is None
     views = engine.snapshot_views(datetime.combine(_DAY, time(9, 30), tzinfo=ET), min_dollar_volume=0.0)
-    assert views == {"gainers": [], "losers": [], "most_active": []}
+    assert views == {"symbols": [], "gainers": [], "losers": [], "most_active": []}
 
 
 def test_ensure_bars_fetches_a_symbol_outside_the_session_for_the_chart_only():
@@ -189,3 +189,66 @@ def test_ensure_bars_remembers_a_symbol_without_bars_instead_of_refetching():
     assert calls == 1
     assert engine.has_bars("ZZZ")
     assert engine.bars_up_to("ZZZ", engine.timestamps[0]) == []
+
+
+def test_the_symbol_list_has_every_symbol_in_the_given_order():
+    # Neither ranked nor filtered by dollar volume; BBB's bars start later.
+    bars = {"BBB": _session([8.0], start=time(9, 40)), "AAA": _session([12.0, 12.5, 13.0, 13.5])}
+    engine = _engine(bars)
+    first, second, third, fourth = engine.timestamps
+    listed = lambda at: [(r.symbol, r.last_price) for r in engine.snapshot_views(at, 1e12)["symbols"]]  # noqa: E731
+    assert listed(second) == [("AAA", 12.5)]
+    assert listed(third) == [("BBB", 8.0), ("AAA", 13.0)]
+    # No bar of BBB's at this minute: its last one stands.
+    assert listed(fourth) == [("BBB", 8.0), ("AAA", 13.5)]
+    assert listed(fourth + timedelta(days=1)) == []
+
+
+def test_a_moved_clock_reaches_the_open_tables():
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.replay.loop import broadcast_views, topic_for
+
+    engine = _engine({"AAA": _session([12.0, 12.5])})
+    sent = []
+
+    class Manager:
+        def has_subscribers(self, topic):
+            return topic == topic_for(7, "symbols")
+
+        async def broadcast(self, topic, payload):
+            sent.append((topic, payload["rows"][0]["last_price"]))
+
+    settings = SimpleNamespace(scanner_min_dollar_volume=0.0)
+    asyncio.run(broadcast_views(7, engine, engine.timestamps[1], Manager(), settings))
+    assert sent == [(topic_for(7, "symbols"), 12.5)]
+
+
+def test_the_session_remembers_who_chose_the_symbols(tmp_path):
+    import asyncio
+    import sqlite3
+
+    from app.replay.store import ReplayStore
+
+    path = str(tmp_path / "replay.sqlite3")
+    # A table from before the column, with a session in it.
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE replay_sessions (user_id INTEGER PRIMARY KEY, symbols TEXT NOT NULL, start_date TEXT NOT NULL, "
+            "end_date TEXT NOT NULL, lookback_days INTEGER NOT NULL, as_of TEXT NOT NULL, playing INTEGER NOT NULL DEFAULT 0, "
+            "speed REAL NOT NULL DEFAULT 1.0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO replay_sessions VALUES (1, '[]', 'd', 'd', 3, 'd', 0, 1.0, 'd', 'd')")
+    conn.close()
+
+    async def run():
+        store = ReplayStore(path)
+        await store.init_schema()
+        await store.init_schema()
+        old = await store.get(1)
+        picked = await store.start(1, ["QQQ"], "d", "d", 3, "d", hand_picked=True)
+        derived = await store.start(1, ["AAA"], "d", "d", 3, "d")
+        return old["hand_picked"], picked["hand_picked"], derived["hand_picked"]
+
+    assert asyncio.run(run()) == (False, True, False)

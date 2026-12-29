@@ -16,6 +16,7 @@ import { useReplaySession } from "../../hooks/useReplaySession";
 import { useTradingMode } from "../../hooks/useTradingMode";
 import { TICKER_RE } from "../../utils/dragSymbol";
 import { ScannerTable } from "../scanner/ScannerTable";
+import { ReplaySymbolList } from "./ReplaySymbolList";
 
 interface ReplayPanelProps {
   selectedSymbol: string | null;
@@ -44,7 +45,7 @@ function parseSymbols(raw: string): string[] {
 }
 
 /** Start form + play/pause/seek/speed controls + the three replayed ranked
- * views, sourced from backend/app/replay (see its module docstrings). A
+ * views (or, for symbols the user typed, a plain list of them), sourced from backend/app/replay (see its module docstrings). A
  * self-contained dashboard widget, same footing as WatchlistPanel/
  * ScannerBenchmarkWidget -- see hooks/useDashboardLayout.ts's "replay" id.
  *
@@ -107,7 +108,7 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
     });
   }, []);
 
-  const feed = useReplayFeed(session ? activeView : null);
+  const feed = useReplayFeed(session ? (session.hand_picked ? "symbols" : activeView) : null);
   // session.as_of is kept live by useReplayFeed's own tick handler calling
   // api/replayMode.ts's updateReplayAsOf on every WS message -- so reading
   // it straight off `session` here (rather than off `feed.asOf`) already
@@ -301,23 +302,33 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
             replayed from 5-minute bars only.
           </p>
 
-          <div className="scanner-tabs replay-view-tabs">
-            {VIEWS.map((v) => (
-              <button
-                key={v.key}
-                type="button"
-                className={activeView === v.key ? "tab active" : "tab"}
-                aria-pressed={activeView === v.key}
-                onClick={() => setActiveView(v.key)}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
+          {/* Ranking a handful of symbols the user chose says nothing. */}
+          {!session.hand_picked && (
+            <div className="scanner-tabs replay-view-tabs">
+              {VIEWS.map((v) => (
+                <button
+                  key={v.key}
+                  type="button"
+                  className={activeView === v.key ? "tab active" : "tab"}
+                  aria-pressed={activeView === v.key}
+                  onClick={() => setActiveView(v.key)}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="widget-body">
             {feed.loading ? (
               <div className="widget-empty">Loading…</div>
+            ) : session.hand_picked ? (
+              <ReplaySymbolList
+                symbols={session.symbols}
+                rows={feed.rows}
+                selectedSymbol={selectedSymbol}
+                onSelectSymbol={onSelectSymbol}
+              />
             ) : (
               <ScannerTable rows={feed.rows} selectedSymbol={selectedSymbol} onSelectSymbol={onSelectSymbol} />
             )}
