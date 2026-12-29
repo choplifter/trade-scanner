@@ -4,6 +4,7 @@
  * without each caller having to remember to sync it manually.
  */
 
+import type { NoiseSession } from "../utils/noiseArea";
 import { deleteJson, getJson, patchJson, postJson } from "./http";
 import { setReplaySession } from "./replayMode";
 import { getTradingMode, setTradingMode } from "./tradingMode";
@@ -130,6 +131,11 @@ export function getReplayHistory(symbol: string, timeframe: string, extended: bo
   return getJson<{ symbol: string; bars: Bar[] }>(
     `/replay/history/${encodeURIComponent(symbol)}?timeframe=${timeframe}${extended ? "&extended=true" : ""}`,
   );
+}
+
+/** getNoiseArea as of the replay clock. */
+export function getReplayNoiseArea(symbol: string): Promise<{ symbol: string; sessions: NoiseSession[] }> {
+  return getJson<{ symbol: string; sessions: NoiseSession[] }>(`/replay/noise-area/${encodeURIComponent(symbol)}`);
 }
 
 export interface ReplayIndicatorsResponse {

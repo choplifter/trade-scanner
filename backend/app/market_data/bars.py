@@ -316,6 +316,45 @@ async def _fetch_historical_bars(
     return bars
 
 
+async def get_5m_bars_through(clients: AlpacaClients, symbol: str, day: date, lookback_days: int = 45) -> list:
+    """5-minute bars of `day` (an ET date) and the `lookback_days` before it.
+    The days before are cached like the other history; `day` itself only once
+    it is over, so a running session is always read fresh."""
+    midnight = datetime.combine(day, dt_time(0), tzinfo=ET)
+    over = midnight + timedelta(days=1) <= datetime.now(timezone.utc)
+
+    async def fetch(start: datetime, end: datetime | None) -> list:
+        request = StockBarsRequest(
+            symbol_or_symbols=symbol,
+            timeframe=MOMENTUM_BAR_TIMEFRAME,
+            start=start,
+            end=end,
+            feed=clients.feed,
+            adjustment=Adjustment.SPLIT,
+        )
+        bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
+        return bar_set.data.get(symbol, [])
+
+    async def cached(key: str, start: datetime, end: datetime) -> list:
+        hit = _historical_cache_get(symbol, key)
+        if hit is not None:
+            return hit
+
+        async def load() -> list:
+            # `end` is inclusive at the feed.
+            bars = [b for b in await fetch(start, end) if b.timestamp < end]
+            _historical_cache_put(symbol, key, bars)
+            return bars
+
+        return await _shared_fetch((key, symbol), load)
+
+    before, own = await asyncio.gather(
+        cached(f"5Min<{day}", midnight - timedelta(days=lookback_days), midnight),
+        cached(f"5Min@{day}", midnight, midnight + timedelta(days=1)) if over else fetch(midnight, None),
+    )
+    return before + own
+
+
 async def get_intraday_minute_bars_multi(
     clients: AlpacaClients, symbols: list[str]
 ) -> dict[str, list]:

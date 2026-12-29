@@ -18,6 +18,7 @@ from app.market_data.bars import (
     HISTORICAL_TIMEFRAMES,
     RTH_SESSION_TIMEFRAMES,
     extended_day_only,
+    get_5m_bars_through,
     get_historical_bars,
     get_rth_session_bars,
     get_intraday_minute_bars,
@@ -25,6 +26,8 @@ from app.market_data.bars import (
 )
 from app.market_data.momentum import is_regular_session_bar
 from app.market_data.vwap import SessionVwapState
+from app.scanners.noise_area_study import chart_view
+from app.services.market_clock import ET
 from app.strat.frames import KEEP as STRAT_KEEP, bar_dict as strat_bar_dict, bucket_minutes
 from app.options.index_spot import INDEX_NAMES, index_spot, is_index
 from app.options.occ import try_parse_occ
@@ -300,6 +303,20 @@ async def get_symbol_strat(symbol: str, request: Request) -> dict:
             bars = [strat_bar_dict(b) for b in result]
         frames.append({"key": key, "bars": bars[-STRAT_KEEP:]})
     return {"symbol": symbol, "frames": frames}
+
+
+@router.get("/{symbol}/noise-area")
+async def get_noise_area(symbol: str, request: Request) -> dict:
+    """The noise area and its signals for the chart (noise_area_study.chart_view)."""
+    symbol = symbol.upper()
+    clients = request.app.state.alpaca_clients
+    if not clients.settings.has_credentials:
+        raise HTTPException(status_code=503, detail="Alpaca credentials not configured")
+    if is_index(symbol) or try_parse_occ(symbol) is not None:
+        return {"symbol": symbol, "sessions": []}
+    now = datetime.now(timezone.utc)
+    bars = await get_5m_bars_through(clients, symbol, now.astimezone(ET).date())
+    return {"symbol": symbol, "sessions": await asyncio.to_thread(chart_view, bars, now)}
 
 
 @router.get("/{symbol}/bars")

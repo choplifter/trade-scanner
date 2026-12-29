@@ -54,6 +54,7 @@ export const SYNCED_PREF_KEYS = [
   "chart:stratSettings",
   // Market structure: which charts show it, and what (utils/structureSettings.ts).
   "chart:structureCharts",
+  "chart:noiseAreaCharts",
   "chart:structureSettings",
   // Volume shaded by relative volume (utils/rvolSwitch.ts).
   "chart:rvol",

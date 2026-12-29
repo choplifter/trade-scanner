@@ -51,6 +51,8 @@ import { setVolumeProfileSettings, useVolumeProfileSettings } from "../../utils/
 import { VolumeProfileDialog } from "./VolumeProfileDialog";
 import { StratSettingsDialog } from "./StratSettingsDialog";
 import { StructureSettingsDialog } from "./StructureSettingsDialog";
+import { noiseAreaSwitch } from "../../utils/noiseArea";
+import { useNoiseArea } from "../../hooks/useNoiseArea";
 import { structureSwitch, useStructureSettings } from "../../utils/structureSettings";
 
 interface ChartWidgetProps {
@@ -278,6 +280,7 @@ export function ChartWidget({
   const stratSettings = useStratSettings();
   const marketStructure = structureSwitch.use(chartId);
   const structureSettings = useStructureSettings();
+  const noiseAreaOn = noiseAreaSwitch.use(chartId);
   const [structureSettingsOpen, setStructureSettingsOpen] = useState(false);
   const rvol = useRvol();
   const volumeProfile = useVolumeProfileSettings();
@@ -447,6 +450,10 @@ export function ChartWidget({
     replaySession?.as_of ?? null,
     option.alpacaTimeframe ?? "1Min",
     extendedCandles,
+  );
+  const noiseArea = useNoiseArea(
+    noiseAreaOn && option.kind === "intraday" && !contract ? symbol : null,
+    replaySession?.as_of ?? null,
   );
   // Any optionable underlying has a GEX reading now -- the backend computes
   // one on request rather than only for a fixed list. Skipped while the
@@ -1188,6 +1195,14 @@ export function ChartWidget({
                 </div>
                 <label
                   className="levels-menu-item"
+                  title="Noise area momentum on this chart, by the rules of Zarattini, Aziz and Barbon (2024), on 1m to 15m: the violet zone is how far price usually strays from the open by that time of day (last 14 sessions). Every full and half hour from 10:00 ET the rules are long above it and the VWAP, short below both, otherwise out; closed at the bell. Over ten years QQQ kept about 10% a year after costs, SPY 3% and nothing since 2024 (Analytics, Backtest). Other symbols are not tested."
+                >
+                  <input type="checkbox" checked={noiseAreaOn} onChange={() => noiseAreaSwitch.set(chartId, !noiseAreaOn)} />
+                  <span className="indicator-swatch" style={{ background: "#7c3aed" }} />
+                  Noise Area (QQQ)
+                </label>
+                <label
+                  className="levels-menu-item"
                   title={`RVOL per candle, as TradingView's Relative Volume at Time: each volume column against the average of the last ${RVOL_LOOKBACK} at the same time of day (daily and up: the last ${RVOL_LOOKBACK} candles). Faint below 0.5×, ordinary around 1×, darker from 1.5×, solid from 2.5×; the value of the candle under the crosshair shows over the volume. A candle still forming reads low until it closes.`}
                 >
                   <input type="checkbox" checked={rvol} onChange={() => setRvol(!rvol)} />
@@ -1364,6 +1379,7 @@ export function ChartWidget({
             stratSettings={stratSettings}
             marketStructure={marketStructure}
             structureSettings={structureSettings}
+            noiseArea={noiseArea}
             rvol={rvol}
             volumeProfile={volumeProfile}
             profileSourceBars={option.kind === "intraday" ? (usingReplayBars ? replay.bars : intraday.bars) : undefined}

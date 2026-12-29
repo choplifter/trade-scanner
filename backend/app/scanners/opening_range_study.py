@@ -139,16 +139,16 @@ def with_cost(trade: Trade, cost_bps: float) -> Trade:
     return replace(trade, r=trade.r - (trade.entry + trade.exit) * cost_bps / 10_000 / risk)
 
 
-def regular_days(bars: list, sessions: dict) -> dict[date, list]:
+def regular_days(bars: list, sessions: dict, running: bool = False) -> dict[date, list]:
     """The regular session's candles by day; a session still running or cut
-    short in the feed is left out, having no outcome yet."""
+    short in the feed is left out, having no outcome yet, unless `running`."""
     days: dict[date, list] = defaultdict(list)
     for b in bars:
         at = b.timestamp.astimezone(ET)
         hours = sessions.get(at.date())
         if hours and hours[0] <= at < hours[1]:
             days[at.date()].append(b)
-    return {day: own for day, own in sorted(days.items()) if own[-1].timestamp + BAR >= sessions[day][1]}
+    return {day: own for day, own in sorted(days.items()) if running or own[-1].timestamp + BAR >= sessions[day][1]}
 
 
 def replay(bars_by_symbol: dict[str, list], cost_bps: float = 1.0, confirm: bool = True) -> tuple[list[Trade], list[date]]:

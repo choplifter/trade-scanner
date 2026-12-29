@@ -17,11 +17,13 @@ and once at the paper's volatility target (2 % a day over 14-day volatility,
 at most four times). Decided on the 5-minute candle that ends at the half
 hour, filled at the next one's open. Yesterday's close is not adjusted for
 the dividend, which shifts one band by about 0.3 % on four days a year.
+
+chart_view is the same rules as the chart draws them (Levels -> Noise Area).
 """
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from app.alpaca.client import AlpacaClients
@@ -34,6 +36,8 @@ FIRST_CHECK = time(10, 0)
 TARGET_VOL = 0.02
 MAX_LEVERAGE = 4.0
 YEAR = 252
+# Sessions the chart shows: those of an intraday chart (bars._INTRADAY_SESSION_LOOKBACK).
+CHART_SESSIONS = 10
 
 
 @dataclass(frozen=True)
@@ -57,17 +61,48 @@ class Day:
         return sum(t.ret for t in self.trades)
 
 
-def _checks(bars: list) -> dict[time, tuple[int, float, float]]:
-    """At each full and half hour from FIRST_CHECK: the index of the candle
-    filled into, the price then and the session VWAP up to then."""
+def _checks(bars: list, closed: time = time(16, 0)) -> dict[time, tuple[int, float, float]]:
+    """At each full and half hour from FIRST_CHECK to before the bell: the
+    index of the candle filled into (one past the last while that candle is
+    still to come), the price then and the session VWAP up to then."""
     traded = volume = 0.0
     out = {}
-    for i, b in enumerate(bars[:-1]):
+    for i, b in enumerate(bars):
         traded += (getattr(b, "vwap", None) or (b.high + b.low + b.close) / 3) * b.volume
         volume += b.volume
         at = (b.timestamp + BAR).astimezone(ET).time()
-        if at >= FIRST_CHECK and at.minute % 30 == 0:
+        if FIRST_CHECK <= at < closed and at.minute % 30 == 0:
             out[at] = (i + 1, b.close, traded / volume if volume else b.close)
+    return out
+
+
+def _usual(moves: dict[date, dict[time, float]], before: list[date]) -> dict[time, float]:
+    """The average move from the open by each time of day over the sessions
+    `before`; a half day among them has no afternoon to average."""
+    seen: dict[time, list[float]] = {}
+    for d in before:
+        for at, move in moves[d].items():
+            seen.setdefault(at, []).append(move)
+    return {at: sum(own) / len(own) for at, own in seen.items()}
+
+
+def _bands(opened: float, prev_close: float, usual: dict[time, float]) -> dict[time, tuple[float, float]]:
+    high, low = max(opened, prev_close), min(opened, prev_close)
+    return {at: (low * (1 - move), high * (1 + move)) for at, move in usual.items()}
+
+
+def _turns(checks: dict, bands: dict) -> list[tuple[time, int, int]]:
+    """Each check that changed the position: when, the candle filled into and
+    the new side (1 long, -1 short, 0 flat)."""
+    out, side = [], 0
+    for at, (i, price, vwap) in sorted(checks.items()):
+        if at not in bands:
+            continue
+        lower, upper = bands[at]
+        want = 1 if price > max(upper, vwap) else -1 if price < min(lower, vwap) else 0
+        if want != side:
+            out.append((at, i, want))
+            side = want
     return out
 
 
@@ -80,13 +115,7 @@ def replay_day(day: date, bars: list, checks: dict, bands: dict[time, tuple[floa
         cost = (entry + price) * cost_bps / 10_000
         trades.append(Trade(day, side, entry_at, entry, price, (side * (price - entry) - cost) / opened))
 
-    for at, (i, price, vwap) in sorted(checks.items()):
-        if at not in bands:
-            continue
-        lower, upper = bands[at]
-        want = 1 if price > max(upper, vwap) else -1 if price < min(lower, vwap) else 0
-        if want == side:
-            continue
+    for _, i, want in _turns(checks, bands):
         if side:
             leave(bars[i].open)
         side, entry, entry_at = want, bars[i].open, bars[i].timestamp.astimezone(ET)
@@ -98,25 +127,62 @@ def replay_day(day: date, bars: list, checks: dict, bands: dict[time, tuple[floa
 def replay(days: dict[date, list], cost_bps: float = 1.0) -> list[Day]:
     """Every session after the first LOOKBACK + 1, traded or not."""
     order = sorted(days)
-    checks = {d: _checks(days[d]) for d in order}
+    checks = {d: _checks(days[d], (days[d][-1].timestamp + BAR).astimezone(ET).time()) for d in order}
     moves = {d: {at: abs(price / days[d][0].open - 1) for at, (_, price, _) in checks[d].items()} for d in order}
     closes = [days[d][-1].close for d in order]
     out = []
     for n in range(LOOKBACK + 1, len(order)):
         d, bars = order[n], days[order[n]]
-        high, low = max(bars[0].open, closes[n - 1]), min(bars[0].open, closes[n - 1])
-        bands = {}
-        for at in checks[d]:
-            # A half day before has no afternoon to average.
-            past = [moves[p][at] for p in order[n - LOOKBACK : n] if at in moves[p]]
-            if past:
-                usual = sum(past) / len(past)
-                bands[at] = (low * (1 - usual), high * (1 + usual))
+        bands = _bands(bars[0].open, closes[n - 1], _usual(moves, order[n - LOOKBACK : n]))
         rets = [closes[k] / closes[k - 1] - 1 for k in range(n - LOOKBACK, n)]
         mean = sum(rets) / LOOKBACK
         vol = math.sqrt(sum((r - mean) ** 2 for r in rets) / (LOOKBACK - 1))
         leverage = min(MAX_LEVERAGE, TARGET_VOL / vol) if vol else MAX_LEVERAGE
         out.append(Day(d, replay_day(d, bars, checks[d], bands, cost_bps), leverage))
+    return out
+
+
+def chart_view(bars: list, as_of: datetime) -> list[dict]:
+    """The last sessions' zones and signals from 5-minute bars, as known at
+    `as_of`: the candle still forming is not looked at. The zone of every
+    check of a session is known from its open on. Times are unix seconds."""
+    bars = [b for b in bars if b.timestamp + BAR <= as_of]
+    if not bars:
+        return []
+    sessions = sessions_between(bars[0].timestamp.astimezone(ET).date(), as_of.astimezone(ET).date())
+    days = regular_days(bars, sessions, running=True)
+    order = sorted(days)
+    checks = {d: _checks(days[d], sessions[d][1].time()) for d in order}
+    moves = {d: {at: abs(price / days[d][0].open - 1) for at, (_, price, _) in checks[d].items()} for d in order}
+    out = []
+    for n in range(max(LOOKBACK, len(order) - CHART_SESSIONS), len(order)):
+        d, own = order[n], days[order[n]]
+        opened, closed = sessions[d]
+        bands = _bands(own[0].open, days[order[n - 1]][-1].close, _usual(moves, order[n - LOOKBACK : n]))
+        steps, at = [], datetime.combine(d, FIRST_CHECK, tzinfo=ET)
+        while at < closed:
+            if at.time() in bands:
+                lower, upper = bands[at.time()]
+                steps.append({"t": int(at.timestamp()), "lower": lower, "upper": upper})
+            at += timedelta(minutes=30)
+        turns = [
+            {
+                "t": int(datetime.combine(d, at, tzinfo=ET).timestamp()),
+                "side": side,
+                "price": own[i].open if i < len(own) else own[-1].close,
+            }
+            for at, i, side in _turns(checks[d], bands)
+        ]
+        if turns and turns[-1]["side"] and own[-1].timestamp + BAR >= closed:
+            turns.append({"t": int(closed.timestamp()), "side": 0, "price": own[-1].close})
+        checked = [int(datetime.combine(d, at, tzinfo=ET).timestamp()) for at in checks[d]]
+        out.append({
+            "open": int(opened.timestamp()),
+            "close": int(closed.timestamp()),
+            "steps": steps,
+            "turns": turns,
+            "checked": max(checked, default=None),
+        })
     return out
 
 

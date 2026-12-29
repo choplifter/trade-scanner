@@ -26,6 +26,7 @@ from app.market_data.bars import (
     HISTORICAL_TIMEFRAMES,
     RTH_SESSION_TIMEFRAMES,
     extended_day_only,
+    get_5m_bars_through,
     get_historical_bars,
     get_rth_session_bars,
 )
@@ -34,6 +35,7 @@ from app.options.occ import try_parse_occ
 from app.replay.engine import load_replay_engine
 from app.replay.loop import BAR_STEP, run_side_effects
 from app.replay.options_engine import day_of
+from app.scanners.noise_area_study import chart_view
 from app.services.market_clock import ET
 from app.trading.sim.options_service import replay_quote_source
 from app.routers.symbols import _bar_to_dict
@@ -396,6 +398,18 @@ async def get_replay_history(
     symbol = symbol.upper()
     bars = await _replay_history(request.app.state.alpaca_clients, symbol, timeframe, extended, as_of)
     return {"symbol": symbol, "bars": [_bar_to_dict(b) for b in bars]}
+
+
+@router.get("/noise-area/{symbol}")
+async def get_replay_noise_area(symbol: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """/symbols/{symbol}/noise-area as of the replay clock."""
+    session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
+    symbol = symbol.upper()
+    if try_parse_occ(symbol) is not None:
+        return {"symbol": symbol, "sessions": []}
+    as_of = datetime.fromisoformat(session["as_of"])
+    bars = await get_5m_bars_through(request.app.state.alpaca_clients, symbol, as_of.astimezone(ET).date())
+    return {"symbol": symbol, "sessions": await asyncio.to_thread(chart_view, bars, as_of)}
 
 
 @router.get("/indicators/{symbol}")

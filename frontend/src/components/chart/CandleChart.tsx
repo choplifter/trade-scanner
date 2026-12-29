@@ -32,6 +32,8 @@ import { SESSION_FILLS, etMinutes, sessionBandData, sessionBandOptions, sessionK
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
+import { NoiseAreaPrimitive } from "./noiseAreaPrimitive";
+import type { NoiseArea } from "../../utils/noiseArea";
 import { StructurePrimitive } from "./structurePrimitive";
 import { structureOver } from "../../utils/structure";
 import { chartLabel } from "../../utils/chartLabels";
@@ -170,6 +172,8 @@ interface CandleChartProps {
    * intraday with or without extended hours, by its settings. */
   marketStructure?: boolean;
   structureSettings?: StructureSettings;
+  /** The noise area and its signals (utils/noiseArea.ts), intraday only. */
+  noiseArea?: NoiseArea | null;
   /** Volume columns shaded by relative volume, and the RVOL readout. */
   rvol?: boolean;
   /** RVOL against the same time of day (intraday, 1h, 4h); otherwise
@@ -680,6 +684,7 @@ export function CandleChart({
   stratSettings = DEFAULT_STRAT_SETTINGS,
   marketStructure = false,
   structureSettings = DEFAULT_STRUCTURE_SETTINGS,
+  noiseArea = null,
   rvol = false,
   rvolByTime = false,
   volumeProfile = DEFAULT_VOLUME_PROFILE,
@@ -711,6 +716,7 @@ export function CandleChart({
   latestBarsRef.current = bars;
   const stratPrimitiveRef = useRef<StratPrimitive | null>(null);
   const structurePrimitiveRef = useRef<StructurePrimitive | null>(null);
+  const noisePrimitiveRef = useRef<NoiseAreaPrimitive | null>(null);
   const profilePrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const crosshairSyncSymbolRef = useRef(crosshairSyncSymbol);
   crosshairSyncSymbolRef.current = crosshairSyncSymbol;
@@ -1403,6 +1409,31 @@ export function CandleChart({
       dark,
     );
   }, [bars, marketStructure, structureSettings, stratRthOnly, chartType, dark]);
+
+  useEffect(() => {
+    const series = priceSeriesRef.current;
+    if (!series) return;
+    const primitive = new NoiseAreaPrimitive();
+    series.attachPrimitive(primitive);
+    noisePrimitiveRef.current = primitive;
+    return () => {
+      noisePrimitiveRef.current = null;
+      try {
+        series.detachPrimitive(primitive);
+      } catch {
+        // Already gone with the series or the chart.
+      }
+    };
+  }, [chartType]);
+
+  useEffect(() => {
+    noisePrimitiveRef.current?.setData(
+      noiseArea,
+      noiseArea ? bars.map((b) => toUnixSeconds(b.t)) : [],
+      bars[bars.length - 1]?.c ?? 0,
+      dark,
+    );
+  }, [bars, noiseArea, chartType, dark]);
 
   // Switching the Strat on or off goes through the data effect below, the
   // same path as a live tick: every series set again, the price series

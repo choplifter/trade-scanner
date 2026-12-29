@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.scanners.noise_area_study import LOOKBACK, _checks, curve, replay, replay_day, report
+from app.scanners.noise_area_study import LOOKBACK, _checks, chart_view, curve, replay, replay_day, report
 from app.services.market_clock import ET
 
 OPEN = datetime(2026, 12, 8, 9, 30, tzinfo=ET)
@@ -81,3 +81,39 @@ def test_the_bands_use_only_earlier_days_and_reach_over_the_gap():
 def test_the_curve_compounds_and_measures_the_deepest_fall():
     c = curve([0.1, -0.5, 0.1])
     assert c["total"] == pytest.approx(1.1 * 0.5 * 1.1 - 1) and c["drawdown"] == pytest.approx(0.5)
+
+
+def history(today):
+    """Fifteen sessions 1 % off their open from 10:00 on, then `today`."""
+    bars, day = [], OPEN - timedelta(days=1)
+    while len(bars) < 15 * 78:
+        if day.weekday() < 5 and day.date() != datetime(2026, 11, 26).date() and day.date() != datetime(2026, 11, 27).date():
+            bars = session({time(10, 0): 101}, start=day) + bars
+        day -= timedelta(days=1)
+    return bars + today
+
+
+def test_the_chart_sees_only_what_was_known():
+    bars = history(session({time(10, 30): 103, time(12, 0): 100}))
+    at = lambda h, m: datetime(2026, 12, 8, h, m, tzinfo=ET)  # noqa: E731
+    before = chart_view(bars, at(10, 29))[-1]
+    # Every check's zone from the open on: 101 (yesterday's close) up 1 %.
+    assert len(before["steps"]) == 12 and before["turns"] == []
+    assert before["steps"][0] == {"t": int(at(10, 0).timestamp()), "lower": pytest.approx(99), "upper": pytest.approx(102.01)}
+    # The candle ending at the check decides, before the next one exists.
+    assert [(t["side"], t["price"]) for t in chart_view(bars, at(10, 30))[-1]["turns"]] == [(1, 103)]
+    assert [t["side"] for t in chart_view(bars, at(12, 0))[-1]["turns"]] == [1, 0]
+
+
+def test_the_chart_closes_at_the_bell_only_once_it_rang():
+    bars = history(session({time(15, 30): 103}))
+    at = lambda h, m: datetime(2026, 12, 8, h, m, tzinfo=ET)  # noqa: E731
+    assert [t["side"] for t in chart_view(bars, at(15, 55))[-1]["turns"]] == [1]
+    turns = chart_view(bars, at(16, 0))[-1]["turns"]
+    assert [t["side"] for t in turns] == [1, 0] and turns[-1]["t"] == int(at(16, 0).timestamp())
+    assert chart_view(bars, at(9, 31))[-1]["close"] < at(9, 30).timestamp()
+
+
+def test_a_half_day_decides_nothing_at_its_early_bell():
+    short = session({time(10, 0): 103}, start=datetime(2026, 11, 27, 9, 30, tzinfo=ET), bars=42)
+    assert max(_checks(short, time(13, 0))) == time(12, 30)
