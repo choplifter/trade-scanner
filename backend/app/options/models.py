@@ -764,6 +764,20 @@ class TriggerCreate(BaseModel):
         return self
 
 
+class TriggerMove(BaseModel):
+    """New prices for premium bounds a trigger already has -- what dragging
+    its line on the contract's chart sends."""
+
+    premium_below: float | None = Field(default=None, gt=0)
+    premium_above: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> "TriggerMove":
+        if self.premium_below is None and self.premium_above is None:
+            raise ValueError("give a new premium_below or premium_above")
+        return self
+
+
 def _leg_from_quote(quote: LegQuote, side: Side, intent: Intent, ratio: int = 1) -> SpreadLeg:
     return SpreadLeg(
         symbol=quote.symbol,

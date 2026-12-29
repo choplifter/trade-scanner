@@ -91,17 +91,17 @@ interface CandleChartProps {
    * shows next to the position already protecting it. */
   indicativeLevels: PositionLevels | null;
   /** Working orders to draw as dashed lines with their own labels (buy in
-   * the entry colour, sell in the target colour). Not draggable. */
+   * the entry colour, sell in the target colour). Draggable where the level
+   * says how to move it (see OrderLevel.onDrag). */
   orderLevels?: OrderLevel[];
   /** Dragging a real position's Stop or Target line to a new price calls
    * this with the field and the price it was dropped at -- the caller is
    * responsible for actually moving the order (and for what happens if that
-   * fails; this component only draws whatever positionLevels says next,
-   * which is how a rejected move visibly snaps back). Undefined, or a field
+   * fails: resolving to false puts the line back where it was). Undefined, or a field
    * whose line has nothing to move (see the position-lines effect), means
    * that line isn't offered as draggable at all -- entry is never included,
    * it's a fill price, not an order. */
-  onMovePositionLevel?: (field: "stop" | "target", price: number) => void;
+  onMovePositionLevel?: (field: "stop" | "target", price: number) => Promise<boolean>;
   /** Same as onMovePositionLevel, for the order ticket's draft Stop/Target
    * lines -- there's no order to move here, so the caller just writes the
    * new price back into the ticket's own input (see IndicativeLevels'
@@ -223,6 +223,9 @@ export interface OrderLevel {
   /** Overrides the side colour -- premium triggers use the stop/target
    * colours of a position. */
   color?: string;
+  /** Makes the line draggable: called with the price it was dropped at.
+   * Resolving to false puts the line back where it was. */
+  onDrag?: (price: number) => Promise<boolean>;
 }
 
 export const POSITION_ENTRY_COLOR = "#5b8bd6";
@@ -543,11 +546,9 @@ function visibleLogicalRange(width: number, barCount: number) {
 
 /** One entry per currently-draggable Stop/Target line -- see
  * draggableLinesRef for how this list is kept current. */
-interface DraggableLine {
-  line: IPriceLine;
-  source: "position" | "indicative";
-  field: "stop" | "target";
-}
+type DraggableLine =
+  | { line: IPriceLine; source: "position" | "indicative"; field: "stop" | "target" }
+  | { line: IPriceLine; source: "order"; onDrag: (price: number) => Promise<boolean> };
 
 // Pixel tolerance for "the cursor is on this line" -- generous enough to
 // grab a thin line without pixel-perfect aim, tight enough not to swallow
@@ -960,7 +961,7 @@ export function CandleChart({
   // mousemove calling .applyOptions() on a disposed line, which
   // lightweight-charts throws for -- on every remaining mousemove of the
   // drag, which is frequent enough to read as the chart freezing.
-  function cancelActiveDrag(source: "position" | "indicative") {
+  function cancelActiveDrag(source: DraggableLine["source"]) {
     if (draggingRef.current?.source !== source) return;
     draggingRef.current = null;
     reenableChartInteraction();
@@ -1176,8 +1177,21 @@ export function CandleChart({
         // A click that never actually moved the line commits nothing.
         const price = dragging.line.options().price;
         if (price === dragging.startPrice) return;
+        // A refused move goes back to where the order really is, instead of
+        // staying drawn where it is not.
+        const settle = (moved: Promise<boolean> | undefined) =>
+          void moved?.then((ok) => {
+            if (ok) return;
+            try {
+              dragging.line.applyOptions({ price: dragging.startPrice });
+            } catch {
+              // Rebuilt from the current levels in the meantime.
+            }
+          });
         if (dragging.source === "position") {
-          onMovePositionLevelRef.current?.(dragging.field, price);
+          settle(onMovePositionLevelRef.current?.(dragging.field, price));
+        } else if (dragging.source === "order") {
+          settle(dragging.onDrag(price));
         } else {
           onMoveIndicativeLevelRef.current?.(dragging.field, price);
         }
@@ -2121,23 +2135,26 @@ export function CandleChart({
   // position lines below -- an order appearing or filling must not rebuild
   // the position or indicator lines. Keyed on a string of the levels so a
   // poll tick that changes nothing does not tear the lines down.
-  const orderLevelsKey = (orderLevels ?? []).map((o) => `${o.side}:${o.price}:${o.title}:${o.color ?? ""}`).join("|");
+  const orderLevelsKey = (orderLevels ?? []).map((o) => `${o.side}:${o.price}:${o.title}:${o.color ?? ""}:${o.onDrag ? "drag" : ""}`).join("|");
   useEffect(() => {
     const priceSeries = priceSeriesRef.current;
     if (!priceSeries) return;
+    // Before disposing anything below -- see cancelActiveDrag's own comment.
+    cancelActiveDrag("order");
     orderLinesRef.current.forEach((line) => priceSeries.removePriceLine(line));
     orderLinesRef.current = [];
+    draggableLinesRef.current = draggableLinesRef.current.filter((l) => l.source !== "order");
     for (const level of orderLevels ?? []) {
-      orderLinesRef.current.push(
-        priceSeries.createPriceLine({
-          price: level.price,
-          color: level.color ?? (level.side === "buy" ? POSITION_ENTRY_COLOR : positionTargetColor()),
-          lineWidth: 1,
-          lineStyle: INDICATIVE_LINE_STYLE,
-          axisLabelVisible: true,
-          title: level.title,
-        }),
-      );
+      const line = priceSeries.createPriceLine({
+        price: level.price,
+        color: level.color ?? (level.side === "buy" ? POSITION_ENTRY_COLOR : positionTargetColor()),
+        lineWidth: level.onDrag ? INDICATIVE_LINE_WIDTH : 1,
+        lineStyle: INDICATIVE_LINE_STYLE,
+        axisLabelVisible: true,
+        title: level.title,
+      });
+      orderLinesRef.current.push(line);
+      if (level.onDrag) draggableLinesRef.current.push({ line, source: "order", onDrag: level.onDrag });
     }
     // orderLevelsKey stands in for orderLevels (see above); chartType because
     // a series swap disposes the lines with the old series.

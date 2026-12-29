@@ -11,6 +11,7 @@ import { formatMoney } from "../../utils/format";
 import { Modal } from "../common/Modal";
 import { LiveConfirmField } from "../trading/LiveConfirmField";
 import { LimitModeToggle, OrderTypeToggle, prefillLimit } from "../options/SpreadTicket";
+import { triggerDragError } from "../../utils/triggerDrag";
 import { positionStopColor, positionTargetColor, type OrderLevel } from "./CandleChart";
 
 interface ContractTicketProps {
@@ -221,15 +222,36 @@ export function ContractTicket({
   const activeTriggers = triggers.filter((t) => t.status === "active");
   const recentTriggers = triggers.filter((t) => t.status !== "active").slice(0, 3);
   const triggerKey = activeTriggers.map((t) => `${t.id}:${t.premium_below}:${t.premium_above}`).join("|");
+
+  // Dropping a trigger's line on the chart. Read through a ref: the levels
+  // are only handed over when they change, the mode and the price move on.
+  const dragTrigger = async (id: string, field: "premium_below" | "premium_above", dropped: number) => {
+    const price = Math.round(dropped * 100) / 100;
+    const trigger = activeTriggers.find((t) => t.id === id);
+    if (!trigger || price === trigger[field]) return false;
+    const refusal = triggerDragError(field, price, trigger, [lastPrice, num(position?.current_price)], live);
+    setArmError(refusal);
+    if (refusal) return false;
+    try {
+      await spreads.moveTrigger(id, { [field]: price });
+      return true;
+    } catch (err: unknown) {
+      setArmError(err instanceof OrderRejectedError ? err.detail.message : err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
+  const dragTriggerRef = useRef(dragTrigger);
+  dragTriggerRef.current = dragTrigger;
+
   useEffect(() => {
     if (!onTriggerLevels) return;
     const levels: OrderLevel[] = [];
     for (const t of activeTriggers) {
       if (t.premium_below != null) {
-        levels.push({ price: t.premium_below, side: "sell", title: "Close ≤", color: positionStopColor() });
+        levels.push({ price: t.premium_below, side: "sell", title: "Close ≤", color: positionStopColor(), onDrag: (p) => dragTriggerRef.current(t.id, "premium_below", p) });
       }
       if (t.premium_above != null) {
-        levels.push({ price: t.premium_above, side: "sell", title: "Close ≥", color: positionTargetColor() });
+        levels.push({ price: t.premium_above, side: "sell", title: "Close ≥", color: positionTargetColor(), onDrag: (p) => dragTriggerRef.current(t.id, "premium_above", p) });
       }
     }
     onTriggerLevels(levels);

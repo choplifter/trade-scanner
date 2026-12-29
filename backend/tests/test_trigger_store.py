@@ -1,8 +1,11 @@
 import asyncio
 from datetime import UTC, date, datetime, timedelta
 
-from app.options.models import CloseLeg, TriggerCreate
+import pytest
+
+from app.options.models import CloseLeg, TriggerCreate, TriggerMove
 from app.options.trigger_store import ACTIVE, CANCELLED, FAILED, FIRED, ORPHANED, TriggerStore
+from app.trading.errors import TradingError
 
 
 def _body(**overrides) -> TriggerCreate:
@@ -105,3 +108,28 @@ def test_trigger_needs_some_bound_and_ordered_premium_bounds():
     with pytest.raises(ValueError):
         _body(close_below=None, premium_below=3.0, premium_above=2.0)
     assert _body(close_below=None, premium_above=2.0).has_premium_bounds
+
+
+def test_move_reprices_one_bound_in_place(tmp_path):
+    store = _store(tmp_path)
+    t = asyncio.run(store.create(1, "sim", _body(premium_below=6.56, premium_above=9.0)))
+
+    moved = asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_below=6.9)))
+    assert (moved["premium_below"], moved["premium_above"], moved["close_below"]) == (6.9, 9.0, 740.0)
+    assert moved["status"] == ACTIVE and moved["id"] == t["id"]
+
+    # Not another user's, not from another account.
+    assert asyncio.run(store.move(2, "sim", t["id"], TriggerMove(premium_below=7.0))) is None
+    assert asyncio.run(store.move(1, "live", t["id"], TriggerMove(premium_below=7.0))) is None
+    with pytest.raises(TradingError):
+        asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_below=9.0)))
+    assert asyncio.run(store.all_active())[0]["premium_below"] == 6.9
+
+
+def test_move_needs_an_active_trigger_that_has_the_bound(tmp_path):
+    store = _store(tmp_path)
+    t = asyncio.run(store.create(1, "sim", _body(premium_below=6.56)))
+    with pytest.raises(TradingError):
+        asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_above=9.0)))
+    asyncio.run(store.mark_fired(t["id"], 6.5, "ord-1", on="premium"))
+    assert asyncio.run(store.move(1, "sim", t["id"], TriggerMove(premium_below=6.0))) is None

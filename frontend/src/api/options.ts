@@ -45,7 +45,7 @@ import type { Order, TradingRejection } from "../types/trading";
 /** POST/DELETE with the trading-rejection convention: a 422 carries a typed
  * detail the widget renders through one path. `confirm` is the typed LIVE
  * from a live-mode dialog, sent as the header the backend checks. */
-async function send<T>(method: "POST" | "DELETE", path: string, body?: unknown, confirm?: string): Promise<T> {
+async function send<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, confirm?: string): Promise<T> {
   const res = await fetch(`${API_BASE}${tradingPath(path)}`, {
     method,
     credentials: "include",
@@ -228,6 +228,14 @@ export function getTriggers(): Promise<{ triggers: UnderlyingTrigger[] }> {
 
 export function createTrigger(body: TriggerCreateRequest, confirm?: string): Promise<{ trigger: UnderlyingTrigger }> {
   return send<{ trigger: UnderlyingTrigger }>("POST", "/trading/options/triggers", body, confirm);
+}
+
+/** Re-price an armed trigger's premium bound in place. */
+export function moveTrigger(
+  id: string,
+  body: { premium_below?: number; premium_above?: number },
+): Promise<{ trigger: UnderlyingTrigger }> {
+  return send<{ trigger: UnderlyingTrigger }>("PATCH", `/trading/options/triggers/${encodeURIComponent(id)}`, body);
 }
 
 export function deleteTrigger(id: string): Promise<{ cancelled: string }> {

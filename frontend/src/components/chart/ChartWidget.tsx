@@ -658,19 +658,23 @@ export function ChartWidget({
   // functions on every render of useTrading() -- doesn't tear down and
   // rebuild the chart's price lines on every poll tick.
   const onMovePositionLevel = symbol
-    ? (field: "stop" | "target", price: number) => {
+    ? async (field: "stop" | "target", price: number): Promise<boolean> => {
         // A drag is a one-gesture write. Real money asks for the typed
         // confirmation instead -- the Positions tab has it.
         if (tradingMode.mode === "live") {
           setDragError("Live mode: move stops and targets from the Positions tab, with confirmation.");
-          return;
+          return false;
         }
         const orderId = field === "stop" ? exits?.stopOrderId : exits?.targetOrderId;
-        if (!orderId) return;
+        if (!orderId) return false;
         const move = field === "stop" ? moveStop : moveTarget;
-        move(orderId, symbol, price).catch((err: unknown) => {
+        try {
+          await move(orderId, symbol, price);
+          return true;
+        } catch (err: unknown) {
           setDragError(err instanceof Error ? err.message : String(err));
-        });
+          return false;
+        }
       }
     : undefined;
 

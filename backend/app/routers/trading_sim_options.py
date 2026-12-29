@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.ai.options_suggest import suggest_options_ideas
 from app.options.optimize import OptimizeRequest, optimize_structures
 from app.auth.dependency import get_current_user
-from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate
+from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate, TriggerMove
 from app.options.occ import try_parse_occ
 from app.options.position_risk import spread_risks
 from app.routers.trading_options import IdeaRequest
@@ -404,6 +404,18 @@ async def create_trigger(body: TriggerCreate, request: Request, user: dict = Dep
     except Exception:
         logger.exception("Sim trigger create failed")
         raise HTTPException(status_code=502, detail="Failed to arm the trigger")
+    return {"trigger": trigger}
+
+
+@router.patch("/triggers/{trigger_id}")
+async def move_trigger(trigger_id: str, body: TriggerMove, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """Move an armed trigger's premium bounds (dragged on the chart)."""
+    try:
+        trigger = await _trigger_store(request).move(user["id"], SIM_ACCOUNT, trigger_id, body)
+    except TradingError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
+    if trigger is None:
+        raise HTTPException(status_code=404, detail="No such trigger")
     return {"trigger": trigger}
 
 

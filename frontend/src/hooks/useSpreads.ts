@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { noteHoldings } from "../api/fillSound";
-import { closeSpread, createTrigger, deleteTrigger, getOptionsAccount, getSpreads } from "../api/options";
+import { closeSpread, createTrigger, deleteTrigger, getOptionsAccount, getSpreads, moveTrigger } from "../api/options";
 import { OrderRejectedError } from "../api/http";
 import { subscribeReplaySession } from "../api/replayMode";
 import { subscribeBrokerChanged } from "../api/settingsDialog";
@@ -39,6 +39,7 @@ export interface SpreadsActions {
   afterAction: () => void;
   close: (req: CloseSpreadRequest, confirm?: string) => Promise<OrderResponse>;
   armTrigger: (req: TriggerCreateRequest, confirm?: string) => Promise<UnderlyingTrigger>;
+  moveTrigger: (id: string, bounds: { premium_below?: number; premium_above?: number }) => Promise<void>;
   cancelTrigger: (id: string) => Promise<void>;
 }
 
@@ -147,6 +148,13 @@ export function useSpreads(enabled: boolean): SpreadsState & SpreadsActions {
       const result = await createTrigger(req, confirm);
       afterAction();
       return result.trigger;
+    },
+    moveTrigger: async (id, bounds) => {
+      const { trigger } = await moveTrigger(id, bounds);
+      // Shown at once rather than with the next poll, so the dragged line
+      // does not jump back in between.
+      setState((s) => ({ ...s, triggers: s.triggers.map((t) => (t.id === id ? trigger : t)) }));
+      afterAction();
     },
     cancelTrigger: async (id) => {
       await deleteTrigger(id);

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.ai.options_suggest import suggest_options_ideas
 from app.options.optimize import OptimizeRequest, compare_horizons, optimize_structures
 from app.auth.dependency import get_current_user
-from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate
+from app.options.models import CloseSpreadRequest, PayoffRequest, RollRequest, SpreadTicket, TriggerCreate, TriggerMove
 from app.options.screen_progress import ScreenProgress
 from app.options.screener import ScreenRequest, screen_underlyings
 from app.options.position_risk import spread_risks
@@ -374,6 +374,27 @@ async def create_trigger(body: TriggerCreate, request: Request, service: Options
     except Exception:
         logger.exception("Trigger create failed")
         raise HTTPException(status_code=502, detail="Failed to arm the trigger")
+    return {"trigger": trigger}
+
+
+@router.patch("/triggers/{trigger_id}")
+async def move_trigger(trigger_id: str, body: TriggerMove, request: Request, service: OptionsService = Depends(_service), user: dict = Depends(get_current_user)) -> dict:
+    """Move an armed trigger's premium bounds (dragged on the chart)."""
+    try:
+        # Same gate as arming: on the real account it takes the typed word.
+        from app.trading.guards import assert_can_trade
+
+        assert_can_trade(
+            request.app.state.settings,
+            _account(request),
+            _confirm(request),
+            live_available=getattr(service, "_live_available", None),
+        )
+        trigger = await _trigger_store(request).move(user["id"], _account(request), trigger_id, body)
+    except TradingError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
+    if trigger is None:
+        raise HTTPException(status_code=404, detail="No such trigger")
     return {"trigger": trigger}
 
 

@@ -16,7 +16,8 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from app.options.models import TriggerCreate
+from app.options.models import TriggerCreate, TriggerMove
+from app.trading.errors import TradingError
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS option_underlying_triggers (
@@ -134,6 +135,49 @@ class TriggerStore:
         """True if an active trigger of this user was cancelled; False for
         anyone else's, or one that already fired/failed/was cancelled."""
         return await asyncio.to_thread(self._cancel_sync, user_id, trigger_id, now or datetime.now(UTC))
+
+    def _move_sync(self, user_id: int, account: str, trigger_id: str, body: TriggerMove, now: datetime) -> dict | None:
+        conn = self._connect()
+        try:
+            # The write lock before the read: the trigger may fire between
+            # the two otherwise, and a fired one must not be moved.
+            conn.execute("BEGIN IMMEDIATE")
+            where = "id = ? AND user_id = ? AND account = ? AND status = ?"
+            key = (trigger_id, user_id, account, ACTIVE)
+            query = f"SELECT {', '.join(_COLUMNS)} FROM option_underlying_triggers WHERE {where}"
+            row = conn.execute(query, key).fetchone()
+            if row is None:
+                return None
+            bounds = {"premium_below": row["premium_below"], "premium_above": row["premium_above"]}
+            for field in bounds:
+                price = getattr(body, field)
+                if price is None:
+                    continue
+                if bounds[field] is None:
+                    raise TradingError(f"This trigger has no {field} to move", field=field)
+                bounds[field] = price
+            below, above = bounds["premium_below"], bounds["premium_above"]
+            if below is not None and above is not None and not below < above:
+                raise TradingError("The lower bound must stay below the upper one", field="premium_below")
+            conn.execute(
+                f"UPDATE option_underlying_triggers SET premium_below = ?, premium_above = ?, updated_at = ? WHERE {where}",
+                (below, above, now.isoformat(), *key),
+            )
+            moved = _row_to_dict(conn.execute(query, key).fetchone())
+            conn.commit()
+            return moved
+        finally:
+            conn.close()
+
+    async def move(
+        self, user_id: int, account: str, trigger_id: str, body: TriggerMove, now: datetime | None = None
+    ) -> dict | None:
+        """Re-price an armed trigger's premium bounds in place, so there is
+        no moment without the stop (cancel and re-arm would leave one). None
+        when it is not this user's active trigger on this account."""
+        return await asyncio.to_thread(
+            self._move_sync, user_id, account, trigger_id, body, now or datetime.now(UTC)
+        )
 
     def _mark_sync(self, trigger_id: str, fields: dict) -> None:
         assignments = ", ".join(f"{k} = ?" for k in fields)
