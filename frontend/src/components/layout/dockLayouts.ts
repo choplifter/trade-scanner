@@ -5,6 +5,7 @@ import type { DockviewApi, SerializedDockview } from "dockview-react";
 import { getStored, setStored, subscribeRemote } from "../../api/prefs";
 import { DEVICE_CLASS, layoutKey } from "../../utils/deviceClass";
 import { WIDGET_TITLES, type DockWidgetId, type PanelParams } from "./dockShared";
+import { layoutIntact } from "./layoutIntact";
 
 type Direction = "left" | "right" | "above" | "below" | "within";
 
@@ -300,34 +301,45 @@ export function applyProfile(name: string): boolean {
   if (!api) return false;
   const builtIn = BUILT_IN_PROFILES.find((p) => p.name === name);
   if (!state.saved[name] && !builtIn) return false;
-  if (api.panels.length > 0 && state.active !== name) {
-    state = { ...state, saved: { ...state.saved, [state.active ?? UNNAMED_PROFILE]: api.toJSON() } };
+  const shown = api.toJSON();
+  if (layoutIntact(shown) && state.active !== name) {
+    state = { ...state, saved: { ...state.saved, [state.active ?? UNNAMED_PROFILE]: shown } };
   }
-  const saved = state.saved[name];
   api.clear();
-  let done = false;
-  if (saved) {
+  build(api, name);
+  commit({ ...state, active: name });
+  return true;
+}
+
+/** The arrangement called `name` into an empty dock: the saved one, else the
+ * built-in, else the default. */
+function build(api: DockviewApi, name: string | null) {
+  const saved = name === null ? undefined : state.saved[name];
+  if (layoutIntact(saved)) {
     try {
       api.fromJSON(saved);
-      done = api.panels.length > 0;
+      if (api.panels.length > 0) return;
     } catch (err) {
       console.error(`Dock profile "${name}" could not be restored`, err);
     }
-  }
-  if (!done) {
     api.clear();
-    (builtIn?.build ?? buildDefaultLayout)(api);
   }
-  commit({ ...state, active: name });
-  return true;
+  (BUILT_IN_PROFILES.find((p) => p.name === name)?.build ?? buildDefaultLayout)(api);
+}
+
+/** Without a working layout to restore: the profile it was last on. */
+export function buildFallback(api: DockviewApi) {
+  build(api, state.active);
 }
 
 /** Stores what the dock shows now under `name` (replacing one of that name). */
 export function saveProfile(name: string): boolean {
   const api = dockApi;
   const trimmed = name.trim();
-  if (!api || !trimmed || api.panels.length === 0) return false;
-  commit({ saved: { ...state.saved, [trimmed]: api.toJSON() }, active: trimmed });
+  if (!api || !trimmed) return false;
+  const shown = api.toJSON();
+  if (!layoutIntact(shown)) return false;
+  commit({ saved: { ...state.saved, [trimmed]: shown }, active: trimmed });
   return true;
 }
 

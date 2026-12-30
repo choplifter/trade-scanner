@@ -14,7 +14,8 @@ import { getStored, setStored, subscribeRemote } from "../../api/prefs";
 import { layoutKey } from "../../utils/deviceClass";
 import { ChartCopyPanel } from "./ChartCopyPanel";
 import { DockTab } from "./DockTab";
-import { buildDefaultLayout, clearActiveProfile, publishClosedIds, registerDockApi } from "./dockLayouts";
+import { buildDefaultLayout, buildFallback, clearActiveProfile, publishClosedIds, registerDockApi } from "./dockLayouts";
+import { layoutIntact } from "./layoutIntact";
 import { DOCK_WIDGET_IDS, DockContext, DockPanelApiContext, type DockWidgetId, type PanelParams } from "./dockShared";
 import { useEffectiveDark } from "../../hooks/useSettings";
 
@@ -110,7 +111,7 @@ function loadDockLayout(raw = getStored(DOCK_LAYOUT_KEY)): SerializedDockview | 
   try {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredDockLayout>;
-    return parsed.version === DOCK_LAYOUT_VERSION && parsed.layout ? parsed.layout : null;
+    return parsed.version === DOCK_LAYOUT_VERSION && layoutIntact(parsed.layout) ? parsed.layout : null;
   } catch {
     // Corrupt/foreign/stale localStorage value -- fall back to the default
     // layout rather than crash the dashboard, same as useDashboardLayout's
@@ -121,7 +122,7 @@ function loadDockLayout(raw = getStored(DOCK_LAYOUT_KEY)): SerializedDockview | 
 
 function saveDockLayout(layout: SerializedDockview) {
   try {
-    // A layout with no panels at all is almost never what the user built:
+    // A layout with no panels, or with panels no group shows, is almost never what the user built:
     // it is what dockview is left holding after a panel component threw
     // while the saved layout was being restored (seen 2026-09-05: a stale
     // module during hot reload crashed ChartWidget, fromJSON dropped every
@@ -129,10 +130,7 @@ function saveDockLayout(layout: SerializedDockview) {
     // with the empty shell). Closing the last panel by hand is the one
     // legitimate way to reach zero, and that case loses nothing by keeping
     // the previous arrangement on disk: a reload then brings it back.
-    if (Object.keys(layout.panels ?? {}).length === 0) {
-      const previous = loadDockLayout();
-      if (previous && Object.keys(previous.panels ?? {}).length > 0) return;
-    }
+    if (!layoutIntact(layout)) return;
     setStored(DOCK_LAYOUT_KEY, JSON.stringify({ version: DOCK_LAYOUT_VERSION, layout } satisfies StoredDockLayout));
   } catch {
     // Storage disabled -- the session still works, it just won't be
@@ -174,7 +172,15 @@ export function DockviewDashboard({ widgets, selectedSymbol, resetRef }: Dockvie
     return subscribeRemote(DOCK_LAYOUT_KEY, (raw) => {
       if (!containerApi) return;
       const saved = loadDockLayout(raw);
-      if (!saved) return;
+      if (!saved) {
+        // Stored broken (see layoutIntact). Once the profiles that arrive
+        // with it are in, too.
+        window.setTimeout(() => {
+          containerApi.clear();
+          buildFallback(containerApi);
+        }, 0);
+        return;
+      }
       try {
         containerApi.fromJSON(saved);
         setOpenIds(openWidgetIds(containerApi));
@@ -201,7 +207,7 @@ export function DockviewDashboard({ widgets, selectedSymbol, resetRef }: Dockvie
     }
     if (!restored) {
       event.api.clear();
-      buildDefaultLayout(event.api);
+      buildFallback(event.api);
     }
     setContainerApi(event.api);
     setOpenIds(openWidgetIds(event.api));
