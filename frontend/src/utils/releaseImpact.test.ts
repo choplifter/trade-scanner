@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 
-import { directionRows, directionText, sizeText, type MoveSummary, type ReleaseDetail, type ReleaseImpact } from "./releaseImpact";
+import { directionRows, directionText, gapText, ruleText, sizeText, type MoveSummary, type ReleaseDetail, type ReleaseImpact } from "./releaseImpact";
 
 const moves = (over: Partial<MoveSummary> = {}): MoveSummary => ({ n: 10, median: 0.1, size: 0.4, up: 5, down: 5, ...over });
 const impact: ReleaseImpact = { symbol: "SPY", t: 0, minutes: 30, price: 700, releases: [], normal: { n: 90, size: 0.2 }, since: [] };
 const release = (over: Partial<ReleaseDetail> = {}): ReleaseDetail => ({
-  label: "Chicago PMI", figure: null, expected: "56.6", actual: null, previous: null, surprise: null,
+  label: "Chicago PMI", figure: null, expected: "56.6", actual: null, previous: null, surprise: null, gap: null, rule: null,
   past: moves(), above: moves(), below: moves(), ...over,
 });
 
@@ -30,4 +30,22 @@ it("shows both sides until the result is out", () => {
   expect(sides({ surprise: -1 })).toEqual(["Below forecast"]);
   expect(sides({ surprise: 0 })).toEqual(["Past releases"]);
   expect(sides({ above: moves({ n: 0 }), below: moves({ n: 0 }) })).toEqual(["Past releases"]);
+});
+
+it("gives a direction only where a rule has one", () => {
+  const rule = (kind: "inflation" | "rate" | "fed", surprise: number | null, n = 19) =>
+    ruleText(release({ surprise, rule: { kind, hits: 13, n } }), "QQQ");
+  expect(rule("inflation", 1)).toBe("Rule of thumb: above forecast tends to push stocks down. QQQ followed this in 13 of 19 cases.");
+  expect(rule("inflation", -1)).toMatch(/^Rule of thumb: below forecast tends to lift stocks, with weaker evidence\./);
+  expect(rule("inflation", null)).toMatch(/push stocks down, below forecast tends to lift them/);
+  expect(rule("inflation", 0)).toMatch(/no direction$/);
+  expect(rule("rate", 0, 0)).toMatch(/^As expected gives no direction.*press conference 30 min later/);
+  expect(rule("rate", -1, 0)).toMatch(/lift stocks\. The press/);
+  expect(rule("fed", 1)).toMatch(/^No fixed direction/);
+  expect(ruleText(release(), "QQQ")).toBe("No known direction for stocks");
+});
+
+it("ranks the miss among enough earlier ones", () => {
+  expect(gapText(release({ gap: { smaller: 7, n: 9 } }))).toBe("Further off the forecast than 7 of 9 earlier results");
+  expect(gapText(release({ gap: { smaller: 1, n: 3 } }))).toBe("");
 });

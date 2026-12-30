@@ -84,9 +84,26 @@ def test_too_few_days_give_no_normal():
 def test_the_calendar_keeps_previous_and_surprise():
     row = {"date": "2026-12-30 15:30:00", "country": "US", "event": "EIA Crude Oil Stocks Change (Dec/25)", "unit": "M"}
     [e] = chart_events_from_rows([{**row, "estimate": -0.5, "actual": 4.96, "previous": 0.828}], date(2026, 12, 30), date(2026, 12, 30))
-    assert (e.previous, e.surprise) == ("0.83M", 1)
+    assert (e.previous, e.surprise, e.gap) == ("0.83M", 1, 5.46)
     [e] = chart_events_from_rows([{**row, "estimate": -0.5, "actual": None}], date(2026, 12, 30), date(2026, 12, 30))
     assert (e.previous, e.surprise) == (None, None)
+
+
+def test_the_rule_counts_its_kind_and_the_gap_is_ranked():
+    from dataclasses import replace
+
+    labels, gaps = ("CPI", "PPI", "CPI", "CPI"), (0.1, -0.3, 0.2, -0.2)
+    events = [replace(e, label=l, gap=g) for e, l, g in zip(EVENTS, labels, gaps)]
+    [release] = impact(events, CLOSES, LAST, _at(35))["releases"]
+    # Above and up, below and down, above and up: never as the rule says.
+    assert release["rule"] == {"kind": "inflation", "hits": 0, "n": 3}
+    # Against its own earlier ones only: 0.1 is nearer, 0.2 is not.
+    assert release["gap"] == {"smaller": 1, "n": 2}
+    fallen = _closes(dict(zip(WEDNESDAYS, (99.0, 99.0, 98.0))))
+    assert impact(events, fallen, LAST, _at(35))["releases"][0]["rule"]["hits"] == 2
+    # Not out yet: no gap told. No rule for crude.
+    assert impact(events, CLOSES, LAST, _at(-10))["releases"][0]["gap"] is None
+    assert impact(EVENTS, CLOSES, LAST, _at(35))["releases"][0]["rule"] is None
 
 
 def test_a_replay_asks_as_of_its_clock(monkeypatch):

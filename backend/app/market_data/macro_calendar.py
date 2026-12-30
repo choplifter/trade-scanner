@@ -106,6 +106,8 @@ class MacroEvent:
     previous: str | None = field(default=None, compare=False)
     # Result against forecast: 1 above, -1 below, 0 as expected.
     surprise: int | None = field(default=None, compare=False)
+    # The same as a number, result minus forecast, in the release's own unit.
+    gap: float | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         return {"date": self.date.isoformat(), "label": self.label, "event": self.event}
@@ -139,6 +141,11 @@ def _surprise(estimate, actual) -> int | None:
     return (actual > estimate) - (actual < estimate)
 
 
+def _gap(estimate, actual) -> float | None:
+    # Rounded, so that 0.3 against 0.2 is as far off as 0.4 against 0.3.
+    return None if _surprise(estimate, actual) is None else round(actual - estimate, 6)
+
+
 def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
     """macro_events_from_rows plus CHART_PATTERNS, with their figures."""
     rows = [r for r in rows or [] if isinstance(r, dict) and r.get("country") == "US"]
@@ -159,6 +166,7 @@ def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
                 "actual": _figure(actual, unit),
                 "previous": _figure(row.get("previous"), unit),
                 "surprise": _surprise(estimate, actual),
+                "gap": _gap(estimate, actual),
             },
         )
     events = macro_events_from_rows(rows, start, end) + [

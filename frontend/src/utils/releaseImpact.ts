@@ -17,6 +17,11 @@ export interface ReleaseDetail {
   previous: string | null;
   /** The result against the forecast: 1 above, -1 below, 0 as expected. */
   surprise: number | null;
+  /** How many of its n earlier results were nearer to their forecast. */
+  gap: { smaller: number; n: number } | null;
+  /** What is known about the direction (backend RULES), and how often the
+   * symbol followed it. */
+  rule: { kind: "inflation" | "rate" | "fed"; hits: number; n: number } | null;
   past: MoveSummary;
   above: MoveSummary;
   below: MoveSummary;
@@ -75,6 +80,35 @@ export function directionRows(release: ReleaseDetail): { when: string; text: str
   if (release.surprise === -1) return [below];
   if (release.surprise === 0 || release.above.n + release.below.n === 0) return [{ when: "Past releases", text: directionText(release.past) }];
   return [above, below];
+}
+
+/** The rule of thumb for stocks, in the light of the result once it is out. */
+export function ruleText(release: ReleaseDetail, symbol: string): string {
+  const { rule, surprise } = release;
+  if (!rule) return "No known direction for stocks";
+  if (rule.kind === "fed") return "No fixed direction: good figures lift stocks, unless the market fears the Fed will answer with higher rates";
+  const followed = rule.n > 0 ? ` ${symbol} followed this in ${rule.hits} of ${rule.n} cases.` : "";
+  if (rule.kind === "inflation") {
+    const above = "above forecast tends to push stocks down";
+    const below = "below forecast tends to lift them, with weaker evidence";
+    if (surprise === 0) return "Rule of thumb: as expected gives no direction";
+    return `Rule of thumb: ${surprise === 1 ? above : surprise === -1 ? below.replace("them", "stocks") : `${above}, ${below}`}.${followed}`;
+  }
+  const turn = "The press conference 30 min later can turn the first move.";
+  if (surprise === 0) return `As expected gives no direction: the outlook and the press conference count. ${turn}`;
+  const side =
+    surprise === 1
+      ? "higher than expected tends to push stocks down"
+      : surprise === -1
+        ? "lower than expected tends to lift stocks"
+        : "higher than expected tends to push stocks down, lower to lift them; as expected gives no direction";
+  return `Rule of thumb: ${side}.${followed} ${turn}`;
+}
+
+/** "further off than 7 of 9 earlier results"; from FEW of them on. */
+export function gapText(release: ReleaseDetail): string {
+  const { gap } = release;
+  return gap && gap.n >= FEW ? `Further off the forecast than ${gap.smaller} of ${gap.n} earlier results` : "";
 }
 
 export function surpriseText(release: ReleaseDetail): string {

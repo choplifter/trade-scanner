@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { getReleaseImpact } from "../../api/http";
 import { getReplayReleaseImpact } from "../../api/replay";
-import { directionRows, signed, sizeText, surpriseText, type ReleaseImpact } from "../../utils/releaseImpact";
+import { directionRows, gapText, ruleText, signed, sizeText, surpriseText, type ReleaseImpact } from "../../utils/releaseImpact";
 import { formatClock } from "../../utils/time";
 
 const POLL_MS = 30_000;
@@ -88,6 +88,8 @@ export function ReleasePopover({ symbol, times, replayAsOf, besideNews, onClose 
                   </span>
                 </div>
               )}
+              {gapText(r) && <span>{gapText(r)}</span>}
+              <span className="release-verdict">{ruleText(r, impact.symbol)}</span>
               <span className="release-verdict">{sizeText(r.past, impact)}</span>
               {directionRows(r).map((row) => (
                 <span key={row.when}>
