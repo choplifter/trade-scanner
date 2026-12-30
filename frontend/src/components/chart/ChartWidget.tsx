@@ -1081,7 +1081,7 @@ export function ChartWidget({
                     : "VWAP anchored at the 09:30 session open, premarket excluded. Click to anchor at the premarket open instead."
               }
             >
-              <span className="vwap-swatch" /> VWAP {!contract && vwapFromPremarket ? "(pre)" : "(session)"}
+              <span className="vwap-swatch" /> VWAP{!contract && vwapFromPremarket ? " (pre)" : ""}
             </button>
           )}
           {gexReading && (
