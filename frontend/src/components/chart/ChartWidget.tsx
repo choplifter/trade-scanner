@@ -457,6 +457,7 @@ export function ChartWidget({
   // The schedule goes with the Macro Releases markers: those can only sit on
   // candles that exist, this says and draws what is still ahead.
   const releases = useReleases(
+    symbol,
     (option.kind === "intraday" || option.key === "1h" || option.key === "4h") && visibleIndicators.has("Macro Releases"),
     replaySession?.as_of ?? null,
   );

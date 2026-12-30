@@ -49,8 +49,11 @@ MACRO_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^gdp growth rate qoq"), "GDP"),
 )
 
-# What the chart marks on top of those: releases that move the index within
-# the minute, but too frequent to dot an expiry strip or a daily chart with.
+# What the chart marks on top of those: every other release FMP grades "High",
+# too frequent to dot an expiry strip or a daily chart with. Sub-rows of a
+# listed one (core rates, private payrolls, continuing claims) are left out.
+# Chicago PMI and the crude stocks are only "Medium" there; the first lands 15
+# minutes after the open, the second is for oil charts (LABEL_SYMBOLS).
 CHART_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^ism manufacturing pmi"), "ISM Mfg"),
     (re.compile(r"^ism services pmi"), "ISM Services"),
@@ -62,7 +65,30 @@ CHART_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^michigan consumer sentiment"), "Michigan"),
     (re.compile(r"^cb consumer confidence"), "Consumer Confidence"),
     (re.compile(r"^fomc minutes"), "FOMC Minutes"),
+    (re.compile(r"^press conference"), "Fed Press Conf."),
+    (re.compile(r"^s&p global manufacturing pmi"), "S&P Mfg"),
+    (re.compile(r"^s&p global services pmi"), "S&P Services"),
+    (re.compile(r"^chicago pmi"), "Chicago PMI"),
+    (re.compile(r"^durable goods orders mom"), "Durable Goods"),
+    (re.compile(r"^ny empire state manufacturing index"), "Empire State"),
+    (re.compile(r"^goods trade balance"), "Trade Balance"),
+    (re.compile(r"^housing starts(?! mom)"), "Housing Starts"),
+    (re.compile(r"^existing home sales(?! mom)"), "Existing Homes"),
+    (re.compile(r"^new home sales(?! mom)"), "New Homes"),
+    (re.compile(r"^eia crude oil stocks change"), "Crude Stocks"),
 )
+
+# Releases that only concern some charts; every other label is for all.
+LABEL_SYMBOLS: dict[str, frozenset[str]] = {
+    "Crude Stocks": frozenset({"USO", "BNO", "UCO", "SCO", "XLE", "XOP", "OIH", "XOM", "CVX", "COP", "OXY"}),
+}
+
+
+def concerns(label: str, symbol: str) -> bool:
+    """Whether a chart of `symbol` marks the release."""
+    symbols = LABEL_SYMBOLS.get(label)
+    return symbols is None or symbol.upper() in symbols
+
 
 # The row whose figures stand for a release that FMP lists as several; every
 # other label is its own row.
@@ -70,7 +96,7 @@ FIGURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^core inflation rate mom"), "CPI"),
     (re.compile(r"^core pce price index mom"), "PCE"),
 )
-FIGURE_NAMES = {"CPI": "core m/m", "PCE": "core m/m", "PPI": "m/m", "Retail Sales": "m/m"}
+FIGURE_NAMES = {"CPI": "core m/m", "PCE": "core m/m", "PPI": "m/m", "Retail Sales": "m/m", "Durable Goods": "m/m"}
 
 
 @dataclass(frozen=True)
@@ -163,6 +189,8 @@ def releases_ahead(events: list[MacroEvent], as_of: datetime) -> list[dict]:
             "t": int(e.at.timestamp()),
             "opens": int(datetime.combine(e.at.astimezone(ET).date(), clock_time(4, 0), tzinfo=ET).timestamp()),
             "label": e.label,
+            # The only charts it is for; None: all.
+            "symbols": sorted(LABEL_SYMBOLS[e.label]) if e.label in LABEL_SYMBOLS else None,
             "figure": FIGURE_NAMES.get(e.label),
             "expected": e.expected,
             "actual": e.actual if e.at <= as_of else None,

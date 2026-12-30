@@ -6,6 +6,8 @@ export interface Release {
   /** When the candles of its day begin (04:00 New York). */
   opens: number;
   label: string;
+  /** The only charts it is for (crude stocks: oil); null for all. */
+  symbols: string[] | null;
   /** Which of its figures the numbers are ("core m/m"), where it has several. */
   figure: string | null;
   expected: string | null;
@@ -30,6 +32,11 @@ function untilText(seconds: number): string {
   if (minutes <= 0) return "";
   if (minutes < 60) return `${minutes}m`;
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+/** Those a chart of `symbol` shows. */
+export function releasesFor(releases: Release[], symbol: string | null): Release[] {
+  return releases.filter((r) => !r.symbols || (symbol !== null && r.symbols.includes(symbol.toUpperCase())));
 }
 
 /** The day's releases for the line over the chart, those of one minute

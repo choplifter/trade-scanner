@@ -288,3 +288,52 @@ def test_the_daily_chart_keeps_to_the_major_releases():
     assert [m["text"] for m in daily["Release"]] == ["CPI"]
     hourly = macro_releases.compute(build_context("SPY", bars, [], [], "1Hour", chart_bars=bars, macro_events=events, as_of=as_of))
     assert [m["text"] for m in hourly["Release"]] == ["ISM Mfg · JOLTS", "CPI"]
+
+
+DEC_HIGH = [
+    {"date": f"2026-12-{day} {at}:00", "country": "US", "event": event, "estimate": estimate, "actual": None, "unit": unit}
+    for day, at, event, estimate, unit in [
+        ("09", "19:30", "Press Conference", None, None),
+        ("16", "14:45", "S&P Global Manufacturing PMI (Dec)", 53.2, "Points"),
+        ("16", "14:45", "S&P Global Services PMI (Dec)", 56.8, "Points"),
+        ("16", "14:45", "S&P Global Composite PMI (Dec)", 56, "Points"),
+        ("23", "13:30", "Durable Goods Orders MoM (Nov)", -0.4, "%"),
+        ("23", "13:30", "Durable Goods Orders Ex Transp MoM (Nov)", 0.5, "%"),
+        ("23", "15:00", "New Home Sales (Nov)", 0.62, "M"),
+        ("23", "15:00", "New Home Sales MoM (Nov)", 3.2, "%"),
+        ("30", "14:45", "Chicago PMI (Dec)", 56.6, None),
+        ("30", "15:30", "EIA Crude Oil Stocks Change (Dec/25)", -0.5, "M"),
+        ("30", "15:30", "EIA Crude Oil Imports Change (Dec/25)", 0.3, "M"),
+    ]
+]
+
+
+def test_the_other_high_impact_releases_come_once_each():
+    events = macro_calendar.chart_events_from_rows(DEC_HIGH, date(2026, 12, 1), date(2026, 12, 31))
+    assert [(e.date.day, e.label, e.expected) for e in events] == [
+        (9, "Fed Press Conf.", None),
+        (16, "S&P Mfg", "53.2"),
+        (16, "S&P Services", "56.8"),
+        (23, "Durable Goods", "-0.4%"),
+        (23, "New Homes", "0.62M"),
+        (30, "Chicago PMI", "56.6"),
+        (30, "Crude Stocks", "-0.5M"),
+    ]
+    assert not any(e.major for e in events)
+    # The expiry strip keeps to its five.
+    assert macro_calendar.macro_events_from_rows(DEC_HIGH, date(2026, 12, 1), date(2026, 12, 31)) == []
+
+
+def test_crude_stocks_are_for_oil_charts():
+    events = macro_calendar.chart_events_from_rows(DEC_HIGH, date(2026, 12, 30), date(2026, 12, 31))
+    ahead = macro_calendar.releases_ahead(events, datetime(2026, 12, 30, 14, 0, tzinfo=UTC))
+    assert [(r["label"], r["symbols"] and "USO" in r["symbols"]) for r in ahead] == [("Chicago PMI", None), ("Crude Stocks", True)]
+    bars = _bars(datetime(2026, 12, 30, 14, 0, tzinfo=UTC), timedelta(minutes=30), 6)
+
+    def texts(symbol):
+        as_of = datetime(2026, 12, 30, 17, 0, tzinfo=UTC)
+        ctx = build_context(symbol, bars, [], [], "30Min", chart_bars=bars, macro_events=events, as_of=as_of)
+        return [m["text"] for m in macro_releases.compute(ctx)["Release"]]
+
+    assert texts("SPY") == ["Chicago PMI"]
+    assert texts("USO") == ["Chicago PMI", "Crude Stocks"]
