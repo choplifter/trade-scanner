@@ -999,7 +999,7 @@ export function CandleChart({
     if (draggingRef.current?.source !== source) return;
     draggingRef.current = null;
     reenableChartInteraction();
-    if (containerRef.current) containerRef.current.style.cursor = "";
+    if (containerRef.current) delete containerRef.current.dataset.hover;
   }
 
   useEffect(() => {
@@ -1174,6 +1174,19 @@ export function CandleChart({
       }
     };
 
+    // Whether a click here would open something -- the same places
+    // handleClick answers to, the axes excluded.
+    const opensOnClick = (x: number, y: number): boolean => {
+      const timeScale = chart.timeScale();
+      if (x > timeScale.width() || y > container.clientHeight - timeScale.height()) return false;
+      if ((releaseLinesRef.current?.releaseAt(x, y) ?? null) !== null) return true;
+      const time = timeScale.coordinateToTime(x) as number | null;
+      if (time === null) return false;
+      return (
+        (releasePinsRef.current.get(time)?.length ?? 0) > 0 || (newsPinsRef.current.get(time)?.length ?? 0) > 0
+      );
+    };
+
     const handleMouseMove = (event: MouseEvent) => {
       const priceSeries = priceSeriesRef.current;
       if (!priceSeries) return;
@@ -1186,12 +1199,13 @@ export function CandleChart({
       }
 
       // Not dragging: just update the cursor affordance for whatever's
-      // under the pointer. Set directly on the element rather than through
-      // the cursor-${cursorMode} class (see the component's return value) --
-      // that class still owns every other pixel of the chart, this is only
-      // ever a hover-local override.
-      const hit = draggableLineAt(y, priceSeries, draggableLinesRef.current);
-      container.style.cursor = hit ? "ns-resize" : "";
+      // under the pointer. An attribute the stylesheet reads, not an inline
+      // cursor: the cursor-${cursorMode} class styles the canvases
+      // themselves, so a cursor set on their container never showed.
+      if (drawToolRef.current) delete container.dataset.hover;
+      else if (draggableLineAt(y, priceSeries, draggableLinesRef.current)) container.dataset.hover = "drag";
+      else if (opensOnClick(event.clientX - rect.left, y)) container.dataset.hover = "click";
+      else delete container.dataset.hover;
     };
 
     const handleMouseDown = (event: MouseEvent) => {

@@ -1030,20 +1030,7 @@ export function ChartWidget({
               onClearFocus?.();
             }}
           />
-          <div className="timeframe-selector" role="group" aria-label="Chart type">
-            {CHART_TYPES.map((type) => (
-              <button
-                key={type.key}
-                type="button"
-                className="timeframe-button"
-                aria-pressed={chartType === type.key}
-                onClick={() => setChartType(type.key)}
-                title={type.title}
-              >
-                {type.label}
-              </button>
-            ))}
-          </div>
+          <ToolbarSelect ariaLabel="Chart type" value={chartType} options={CHART_TYPES} onChange={setChartType} />
           <ToolbarSelect
             ariaLabel="Cursor"
             value={cursorMode}

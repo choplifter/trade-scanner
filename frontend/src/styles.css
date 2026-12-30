@@ -1644,6 +1644,23 @@ a.symbol-news-headline {
   cursor: crosshair;
 }
 
+/* The arrow stays beside its label in a narrow toolbar. */
+.toolbar-select-trigger {
+  white-space: nowrap;
+}
+
+/* What is under the mouse, set by CandleChart: a release or news to open, or
+   an order line to drag. */
+.chart-container[data-hover="click"],
+.chart-container[data-hover="click"] canvas {
+  cursor: pointer;
+}
+
+.chart-container[data-hover="drag"],
+.chart-container[data-hover="drag"] canvas {
+  cursor: ns-resize;
+}
+
 .generate-button {
   font-size: 12px;
   font-weight: 600;
