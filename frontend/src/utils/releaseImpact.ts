@@ -17,6 +17,8 @@ export interface ReleaseDetail {
   previous: string | null;
   /** The result against the forecast: 1 above, -1 below, 0 as expected. */
   surprise: number | null;
+  /** Where the rule of thumb sees stocks after it: 1 up, -1 down. */
+  lean: number | null;
   /** How many of its n earlier results were nearer to their forecast. */
   gap: { smaller: number; n: number } | null;
   /** What is known about the direction (backend RULES), and how often the
@@ -89,8 +91,8 @@ export function ruleText(release: ReleaseDetail, symbol: string): string {
   if (rule.kind === "fed") return "No fixed direction: good figures lift stocks, unless the market fears the Fed will answer with higher rates";
   const followed = rule.n > 0 ? ` ${symbol} followed this in ${rule.hits} of ${rule.n} cases.` : "";
   if (rule.kind === "inflation") {
-    const above = "above forecast tends to push stocks down";
-    const below = "below forecast tends to lift them, with weaker evidence";
+    const above = "above forecast tends to push stocks down ▼";
+    const below = "below forecast tends to lift them ▲, with weaker evidence";
     if (surprise === 0) return "Rule of thumb: as expected gives no direction";
     return `Rule of thumb: ${surprise === 1 ? above : surprise === -1 ? below.replace("them", "stocks") : `${above}, ${below}`}.${followed}`;
   }
@@ -98,10 +100,10 @@ export function ruleText(release: ReleaseDetail, symbol: string): string {
   if (surprise === 0) return `As expected gives no direction: the outlook and the press conference count. ${turn}`;
   const side =
     surprise === 1
-      ? "higher than expected tends to push stocks down"
+      ? "higher than expected tends to push stocks down ▼"
       : surprise === -1
-        ? "lower than expected tends to lift stocks"
-        : "higher than expected tends to push stocks down, lower to lift them; as expected gives no direction";
+        ? "lower than expected tends to lift stocks ▲"
+        : "higher than expected tends to push stocks down ▼, lower to lift them ▲; as expected gives no direction";
   return `Rule of thumb: ${side}.${followed} ${turn}`;
 }
 

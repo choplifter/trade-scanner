@@ -33,6 +33,7 @@ import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type New
 import { DrawingsPrimitive } from "./drawingsPrimitive";
 import { StratPrimitive } from "./stratPrimitive";
 import { NoiseAreaPrimitive } from "./noiseAreaPrimitive";
+import { Arrows } from "./Arrows";
 import { ReleaseLinesPrimitive } from "./releaseLinesPrimitive";
 import type { NoiseArea } from "../../utils/noiseArea";
 import type { ReleaseSlot } from "../../utils/releases";
@@ -2681,7 +2682,7 @@ export function CandleChart({
               title="Forecast, result and what it did before"
               onClick={() => onReleaseClick?.([r.t])}
             >
-              <strong>{r.clock}</strong> {r.text}
+              <strong>{r.clock}</strong> <Arrows text={r.text} />
             </button>
           ))}
         </div>

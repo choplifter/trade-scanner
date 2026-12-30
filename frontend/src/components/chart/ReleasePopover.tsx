@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 
 import { getReleaseImpact } from "../../api/http";
 import { getReplayReleaseImpact } from "../../api/replay";
+import { leanArrow } from "../../utils/releases";
 import { directionRows, gapText, ruleText, signed, sizeText, surpriseText, type ReleaseImpact } from "../../utils/releaseImpact";
 import { formatClock } from "../../utils/time";
+import { Arrows } from "./Arrows";
 
 const POLL_MS = 30_000;
 
@@ -82,6 +84,7 @@ export function ReleasePopover({ symbol, times, replayAsOf, besideNews, onClose 
                   </span>
                   <span>
                     Actual <strong>{r.actual ?? "–"}</strong> {surpriseText(r)}
+                    <Arrows text={leanArrow(r.lean)} />
                   </span>
                   <span>
                     Previous <strong>{r.previous ?? "–"}</strong>
@@ -89,7 +92,9 @@ export function ReleasePopover({ symbol, times, replayAsOf, besideNews, onClose 
                 </div>
               )}
               {gapText(r) && <span>{gapText(r)}</span>}
-              <span className="release-verdict">{ruleText(r, impact.symbol)}</span>
+              <span className="release-verdict">
+                <Arrows text={ruleText(r, impact.symbol)} />
+              </span>
               <span className="release-verdict">{sizeText(r.past, impact)}</span>
               {directionRows(r).map((row) => (
                 <span key={row.when}>

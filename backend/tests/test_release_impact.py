@@ -101,9 +101,27 @@ def test_the_rule_counts_its_kind_and_the_gap_is_ranked():
     assert release["gap"] == {"smaller": 1, "n": 2}
     fallen = _closes(dict(zip(WEDNESDAYS, (99.0, 99.0, 98.0))))
     assert impact(events, fallen, LAST, _at(35))["releases"][0]["rule"]["hits"] == 2
+    # Below the forecast: up.
+    assert release["lean"] == 1
+    assert impact(events, CLOSES, LAST, _at(-10))["releases"][0]["lean"] is None
     # Not out yet: no gap told. No rule for crude.
     assert impact(events, CLOSES, LAST, _at(-10))["releases"][0]["gap"] is None
     assert impact(EVENTS, CLOSES, LAST, _at(35))["releases"][0]["rule"] is None
+
+
+def test_the_line_over_the_chart_gets_the_arrow_only_with_the_result():
+    from app.market_data.macro_calendar import releases_ahead
+
+    row = {"date": "2026-12-10 13:30:00", "country": "US", "event": "Core Inflation Rate MoM (Nov)", "unit": "%", "estimate": 0.2}
+    cpi = {**row, "event": "CPI (Nov)", "estimate": 300, "actual": 301}
+    at = datetime(2026, 12, 10, 13, 30, tzinfo=UTC)
+
+    def leans(actual, as_of=at):
+        events = chart_events_from_rows([{**row, "actual": actual}, cpi], at.date(), at.date())
+        return [r["lean"] for r in releases_ahead(events, as_of)]
+
+    assert (leans(0.3), leans(0.1), leans(0.2)) == ([-1], [1], [None])
+    assert leans(0.3, at - timedelta(minutes=1)) == [None]
 
 
 def test_a_replay_asks_as_of_its_clock(monkeypatch):

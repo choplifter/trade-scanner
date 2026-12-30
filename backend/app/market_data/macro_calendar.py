@@ -86,6 +86,28 @@ FIGURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 FIGURE_NAMES = {"CPI": "core m/m", "PCE": "core m/m", "PPI": "m/m", "Retail Sales": "m/m", "Durable Goods": "m/m"}
 
+# What is known about the direction for stocks. "inflation": above the forecast
+# tends to push them down (a mean -0.31% in S&P futures after seven large CPI
+# surprises, LSEG tick study), below it up, though the same study found little
+# there. "rate": an unexpected hike down, a cut up (Bernanke/Kuttner: about 1%
+# per 25 bp); as expected says nothing, the outlook and the press conference
+# do. "fed": good figures lifted stocks on average (Law/Song/Yaron, 1998-2017)
+# but not while a tightening Fed is feared, and here payrolls went the other
+# way, so no direction is given. Any other label has no rule.
+RULES = {
+    "CPI": "inflation",
+    "PCE": "inflation",
+    "PPI": "inflation",
+    "FOMC": "rate",
+    "NFP": "fed",
+    "ISM Mfg": "fed",
+    "ISM Services": "fed",
+    "Jobless Claims": "fed",
+    "Consumer Confidence": "fed",
+}
+# The kinds whose rule is "above the forecast is down".
+DIRECTED = ("inflation", "rate")
+
 
 @dataclass(frozen=True)
 class MacroEvent:
@@ -146,6 +168,12 @@ def _gap(estimate, actual) -> float | None:
     return None if _surprise(estimate, actual) is None else round(actual - estimate, 6)
 
 
+def lean(e: MacroEvent) -> int | None:
+    """Where the rule of thumb sees stocks after this result: 1 up, -1 down,
+    None without a rule or when it came as expected."""
+    return -e.surprise if e.surprise and RULES.get(e.label) in DIRECTED else None
+
+
 def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
     """macro_events_from_rows plus CHART_PATTERNS, with their figures."""
     rows = [r for r in rows or [] if isinstance(r, dict) and r.get("country") == "US"]
@@ -203,6 +231,7 @@ def releases_ahead(events: list[MacroEvent], as_of: datetime) -> list[dict]:
             "figure": FIGURE_NAMES.get(e.label),
             "expected": e.expected,
             "actual": e.actual if e.at <= as_of else None,
+            "lean": lean(e) if e.at <= as_of else None,
         }
         for e in sorted((e for e in events if e.at is not None), key=lambda e: e.at)
         if e.at.astimezone(ET).date() in days

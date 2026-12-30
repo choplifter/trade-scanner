@@ -3649,7 +3649,7 @@ a.news-feed-headline:hover {
   margin: 2px 0;
 }
 
-.release-figures span {
+.release-figures > span {
   color: var(--text-secondary);
 }
 

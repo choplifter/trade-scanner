@@ -10,7 +10,11 @@ export interface Release {
   figure: string | null;
   expected: string | null;
   actual: string | null;
+  /** Where the rule of thumb sees stocks after the result: 1 up, -1 down. */
+  lean: number | null;
 }
+
+export const leanArrow = (lean: number | null | undefined) => (lean ? (lean > 0 ? " ▲" : " ▼") : "");
 
 export interface ReleaseSlot {
   t: number;
@@ -33,12 +37,13 @@ function untilText(seconds: number): string {
 }
 
 /** The day's releases for the line over the chart, those of one minute
- * together: "JOLTS 7.74M (exp. 7.46M)", ahead of time "JOLTS (exp. 7.46M)". */
+ * together: "JOLTS 7.74M (exp. 7.46M)", ahead of time "JOLTS (exp. 7.46M)",
+ * with an arrow where the result has a usual direction. */
 export function releaseSlots(releases: Release[], asOf: number): ReleaseSlot[] {
   const slots: ReleaseSlot[] = [];
   for (const r of releases) {
     const name = r.figure && (r.actual || r.expected) ? `${r.label} ${r.figure}` : r.label;
-    const text = `${name}${r.actual ? ` ${r.actual}` : ""}${r.expected ? ` (exp. ${r.expected})` : ""}`;
+    const text = `${name}${r.actual ? ` ${r.actual}` : ""}${r.expected ? ` (exp. ${r.expected})` : ""}${leanArrow(r.lean)}`;
     const last = slots[slots.length - 1];
     if (last?.t === r.t) {
       last.text += `, ${text}`;

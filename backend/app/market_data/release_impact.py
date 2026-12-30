@@ -24,7 +24,7 @@ from alpaca.data.enums import Adjustment
 from alpaca.data.requests import StockBarsRequest
 
 from app.market_data.bars import MOMENTUM_BAR_TIMEFRAME, _shared_fetch
-from app.market_data.macro_calendar import FIGURE_NAMES, MacroEvent
+from app.market_data.macro_calendar import DIRECTED, FIGURE_NAMES, RULES, MacroEvent, lean
 from app.services.market_clock import ET
 
 LOOKBACK_DAYS = 290
@@ -38,28 +38,6 @@ _FETCH_PARTS = 4
 _MIN_NORMAL_DAYS = 10
 # An index has no bars at the feed; its fund moves the same in percent.
 STAND_INS = {"SPX": "SPY", "XSP": "SPY", "NDX": "QQQ", "XND": "QQQ", "RUT": "IWM", "DJX": "DIA"}
-
-# What is known about the direction for stocks. "inflation": above the forecast
-# tends to push them down (a mean -0.31% in S&P futures after seven large CPI
-# surprises, LSEG tick study), below it up, though the same study found little
-# there. "rate": an unexpected hike down, a cut up (Bernanke/Kuttner: about 1%
-# per 25 bp); as expected says nothing, the outlook and the press conference
-# do. "fed": good figures lifted stocks on average (Law/Song/Yaron, 1998-2017)
-# but not while a tightening Fed is feared, and here payrolls went the other
-# way, so no direction is given. Any other label has no rule.
-RULES = {
-    "CPI": "inflation",
-    "PCE": "inflation",
-    "PPI": "inflation",
-    "FOMC": "rate",
-    "NFP": "fed",
-    "ISM Mfg": "fed",
-    "ISM Services": "fed",
-    "Jobless Claims": "fed",
-    "Consumer Confidence": "fed",
-}
-# The kinds whose rule is "above the forecast is down".
-_DIRECTED = ("inflation", "rate")
 
 # Close by bar start (unix seconds), per (symbol, last day). A few tens of
 # thousands of numbers each.
@@ -117,11 +95,11 @@ def _rule(label: str, done: list[tuple[int, MacroEvent]], closes: dict[int, floa
     if kind is None:
         return None
     hits = n = 0
-    if kind in _DIRECTED:
+    if kind in DIRECTED:
         for at, e in done:
             if RULES.get(e.label) == kind and e.surprise and (m := move(closes, at, MAIN)):
                 n += 1
-                hits += m * e.surprise < 0
+                hits += m * lean(e) > 0
     return {"kind": kind, "hits": hits, "n": n}
 
 
@@ -155,6 +133,7 @@ def impact(events: list[MacroEvent], closes: dict[int, float], t: int, as_of: da
                 "actual": e.actual if out else None,
                 "previous": e.previous,
                 "surprise": e.surprise if out else None,
+                "lean": lean(e) if out else None,
                 "gap": _gap_rank(e, [o for _, o in past]) if out else None,
                 "rule": _rule(e.label, done, closes),
                 "past": _summary([m for _, m in moves]),
