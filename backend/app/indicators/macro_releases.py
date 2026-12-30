@@ -12,8 +12,6 @@ Up to the daily chart only: on a weekly candle every week has one, and a
 column on every candle says nothing.
 """
 
-from app.market_data.macro_calendar import concerns
-
 NAME = "Macro Releases"
 KIND = "marker"
 MAX_TIMEFRAME = "1Day"
@@ -29,8 +27,6 @@ def compute(ctx) -> dict:
     by_moment: dict = {}
     for event in ctx.macro_events:
         at = event.at
-        if not concerns(event.label, ctx.symbol):
-            continue
         if not event.major and ctx.timeframe == MAX_TIMEFRAME:
             continue  # a day in three would carry one
         if at is None or at > ctx.as_of or (first is not None and at < first):

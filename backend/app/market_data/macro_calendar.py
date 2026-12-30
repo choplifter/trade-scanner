@@ -52,8 +52,8 @@ MACRO_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 # What the chart marks on top of those: every other release FMP grades "High",
 # too frequent to dot an expiry strip or a daily chart with. Sub-rows of a
 # listed one (core rates, private payrolls, continuing claims) are left out.
-# Chicago PMI and the crude stocks are only "Medium" there; the first lands 15
-# minutes after the open, the second is for oil charts (LABEL_SYMBOLS).
+# Chicago PMI and the crude stocks are only "Medium" there, but three stars on
+# Investing.com, and both land in the first hour or so of the session.
 CHART_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^ism manufacturing pmi"), "ISM Mfg"),
     (re.compile(r"^ism services pmi"), "ISM Services"),
@@ -77,18 +77,6 @@ CHART_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^new home sales(?! mom)"), "New Homes"),
     (re.compile(r"^eia crude oil stocks change"), "Crude Stocks"),
 )
-
-# Releases that only concern some charts; every other label is for all.
-LABEL_SYMBOLS: dict[str, frozenset[str]] = {
-    "Crude Stocks": frozenset({"USO", "BNO", "UCO", "SCO", "XLE", "XOP", "OIH", "XOM", "CVX", "COP", "OXY"}),
-}
-
-
-def concerns(label: str, symbol: str) -> bool:
-    """Whether a chart of `symbol` marks the release."""
-    symbols = LABEL_SYMBOLS.get(label)
-    return symbols is None or symbol.upper() in symbols
-
 
 # The row whose figures stand for a release that FMP lists as several; every
 # other label is its own row.
@@ -189,8 +177,6 @@ def releases_ahead(events: list[MacroEvent], as_of: datetime) -> list[dict]:
             "t": int(e.at.timestamp()),
             "opens": int(datetime.combine(e.at.astimezone(ET).date(), clock_time(4, 0), tzinfo=ET).timestamp()),
             "label": e.label,
-            # The only charts it is for; None: all.
-            "symbols": sorted(LABEL_SYMBOLS[e.label]) if e.label in LABEL_SYMBOLS else None,
             "figure": FIGURE_NAMES.get(e.label),
             "expected": e.expected,
             "actual": e.actual if e.at <= as_of else None,

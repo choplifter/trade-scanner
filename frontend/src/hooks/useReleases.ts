@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import { getReleases } from "../api/http";
 import { getReplayReleases } from "../api/replay";
-import { releasesFor, releaseSlots, type Release, type ReleaseSlot } from "../utils/releases";
+import { releaseSlots, type Release, type ReleaseSlot } from "../utils/releases";
 
 const POLL_MS = 30_000;
 
 /** The scheduled releases around now, or around a replay clock
- * (`replayAsOf`), for a chart of `symbol`. Undefined while off; empty while loading or failed. */
-export function useReleases(symbol: string | null, enabled: boolean, replayAsOf: string | null): ReleaseSlot[] | undefined {
+ * (`replayAsOf`). Undefined while off; empty while loading or failed. */
+export function useReleases(enabled: boolean, replayAsOf: string | null): ReleaseSlot[] | undefined {
   const [state, setState] = useState<{ releases: Release[]; asOf: number }>({ releases: [], asOf: 0 });
   const replaying = replayAsOf !== null;
 
@@ -50,5 +50,5 @@ export function useReleases(symbol: string | null, enabled: boolean, replayAsOf:
     };
   }, [enabled, replaying]);
 
-  return useMemo(() => (enabled ? releaseSlots(releasesFor(state.releases, symbol), state.asOf) : undefined), [enabled, state, symbol]);
+  return useMemo(() => (enabled ? releaseSlots(state.releases, state.asOf) : undefined), [enabled, state]);
 }
