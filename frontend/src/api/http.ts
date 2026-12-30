@@ -18,6 +18,7 @@ import type { SymbolInfoResponse } from "../types/symbolInfo";
 import type { SymbolSuggestion, WatchlistQuotes } from "../types/watchlist";
 import type { NoiseSession } from "../utils/noiseArea";
 import type { Release } from "../utils/releases";
+import type { ReleaseImpact } from "../utils/releaseImpact";
 import { afterCandles, asCandles, once } from "../utils/candlesFirst";
 import { tradingPath } from "./tradingMode";
 import type {
@@ -152,6 +153,11 @@ export function getRecentNewsFeed(
 /** Today's scheduled US releases; after the close the next session's too. */
 export function getReleases(): Promise<{ releases: Release[] }> {
   return getJson<{ releases: Release[] }>("/meta/releases");
+}
+
+/** The releases of one minute and what they did to `symbol` before (backend market_data.release_impact). */
+export function getReleaseImpact(symbol: string, t: number): Promise<ReleaseImpact> {
+  return getJson<ReleaseImpact>(`/symbols/${encodeURIComponent(symbol)}/release-impact?t=${t}`);
 }
 
 /** The noise area and its signals (backend noise_area_study.chart_view). */

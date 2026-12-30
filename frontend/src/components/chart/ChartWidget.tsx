@@ -36,6 +36,7 @@ import { aggregateBars, TIMEFRAME_OPTIONS } from "../../utils/aggregateBars";
 import { withLiveCandles } from "../../utils/liveCandles";
 import { PREMIUM_LEVEL_NAMES, usePremiumLevels, usePremiumSeries } from "../../hooks/usePremiumLevels";
 import { formatPrice, newsAge } from "../../utils/format";
+import { ReleasePopover } from "./ReleasePopover";
 import { CandleChart, POSITION_ENTRY_COLOR, positionStopColor, positionTargetColor, type OrderLevel } from "./CandleChart";
 import { getSettings } from "../../api/settings";
 import { formatClock, formatDateTime } from "../../utils/time";
@@ -734,6 +735,14 @@ export function ChartWidget({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [openNews]);
+  // The scheduled releases clicked in the chart (unix seconds).
+  const [openReleases, setOpenReleases] = useState<number[]>([]);
+  useEffect(() => setOpenReleases([]), [symbol]);
+  const closeReleases = useCallback(() => setOpenReleases([]), []);
+  const onReleaseClick = useCallback((times: number[]) => {
+    setOpenNews(null);
+    setOpenReleases(times);
+  }, []);
   const onNewsClick = useCallback(
     (times: number[]) => {
       setHighlightedNews(times);
@@ -1403,6 +1412,7 @@ export function ChartWidget({
             // candle per tick, about news the replayed day never had.
             news={option.kind === "intraday" && !usingReplayBars ? newsMarkers : []}
             onNewsClick={onNewsClick}
+            onReleaseClick={onReleaseClick}
             drawings={drawings}
             drawTool={drawTool}
             onAddDrawing={onAddDrawing}
@@ -1426,8 +1436,22 @@ export function ChartWidget({
             stratRthOnly={option.kind === "intraday"}
           />
         )}
+        {openReleases.length > 0 && symbol && (
+          <ReleasePopover
+            // Its own window beside the news of the same candle, not over it.
+            besideNews={openStories.length > 0}
+            symbol={symbol}
+            times={openReleases}
+            replayAsOf={replaySession?.as_of ?? null}
+            onClose={closeReleases}
+          />
+        )}
         {openStories.length > 0 && (
-          <div className="chart-news-popover" role="dialog" aria-label="News at this bar">
+          <div
+            className={`chart-news-popover${openReleases.length > 0 ? " below" : ""}`}
+            role="dialog"
+            aria-label="News at this bar"
+          >
             <div className="chart-news-popover-header">
               <strong>
                 {openStories.length === 1 ? "News" : `${openStories.length} stories`} ·{" "}

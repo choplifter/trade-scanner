@@ -17,6 +17,8 @@ const VIOLET = { light: "130, 80, 223", dark: "188, 140, 255" };
 /** Below the lines of text at the top of the chart. */
 const TOP = 52;
 const ROW = 20;
+/** How far beside a line a click still counts as on it. */
+const LINE_REACH = 6;
 
 export interface ReleaseLinesData {
   slots: ReleaseSlot[];
@@ -57,6 +59,8 @@ export class ReleaseLinesPrimitive implements ISeriesPrimitive<Time> {
   private requestUpdate: (() => void) | null = null;
   private placed: PlacedRelease[] = [];
   private dark = false;
+  /** Where the last drawing put things, for clicks: tags before lines. */
+  private drawn: { t: number; left: number; top: number; right: number; bottom: number }[] = [];
   private readonly view: IPrimitivePaneView = {
     zOrder: () => "top",
     renderer: () => ({ draw: (target: Target) => this.draw(target) }),
@@ -78,11 +82,17 @@ export class ReleaseLinesPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate?.();
   }
 
+  /** The release whose tag or line is at this point of the pane. */
+  releaseAt(x: number, y: number): number | null {
+    return this.drawn.find((d) => x >= d.left && x <= d.right && y >= d.top && y <= d.bottom)?.t ?? null;
+  }
+
   paneViews() {
     return [this.view];
   }
 
   private draw(target: Target) {
+    this.drawn = [];
     if (!this.chart || this.placed.length === 0) return;
     const timeScale = this.chart.timeScale();
     const origin = timeScale.logicalToCoordinate(0 as Logical);
@@ -94,11 +104,12 @@ export class ReleaseLinesPrimitive implements ISeriesPrimitive<Time> {
       ctx.font = "600 12px system-ui, sans-serif";
       ctx.textBaseline = "middle";
       let row = 0;
-      const tag = (text: string, x: number, align: "left" | "right") => {
+      const tag = (t: number, text: string, x: number, align: "left" | "right") => {
         const width = ctx.measureText(text).width + 10;
         const left = Math.max(2, align === "left" ? Math.min(x, mediaSize.width - width - 2) : x - width);
         const top = TOP + row * ROW;
         row += 1;
+        this.drawn.unshift({ t, left, top, right: left + width, bottom: top + ROW - 2 });
         ctx.fillStyle = this.dark ? "rgba(26, 26, 25, 0.9)" : "rgba(252, 252, 251, 0.92)";
         ctx.fillRect(left, top, width, ROW - 2);
         ctx.strokeStyle = `rgba(${rgb}, 0.8)`;
@@ -113,7 +124,7 @@ export class ReleaseLinesPrimitive implements ISeriesPrimitive<Time> {
         if (x < 0) continue;
         const label = `${slot.clock} ${slot.names}${slot.until ? ` · in ${slot.until}` : ""}`;
         if (x > mediaSize.width) {
-          if (!slot.out) tag(`${label} →`, mediaSize.width - 4, "right");
+          if (!slot.out) tag(slot.t, `${label} →`, mediaSize.width - 4, "right");
           continue;
         }
         ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
@@ -124,7 +135,8 @@ export class ReleaseLinesPrimitive implements ISeriesPrimitive<Time> {
         ctx.lineTo(x, mediaSize.height);
         ctx.stroke();
         ctx.setLineDash([]);
-        tag(label, x + 4, "left");
+        this.drawn.push({ t: slot.t, left: x - LINE_REACH, top: 0, right: x + LINE_REACH, bottom: mediaSize.height });
+        tag(slot.t, label, x + 4, "left");
       }
       ctx.restore();
     });

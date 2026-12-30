@@ -25,6 +25,7 @@ from app.market_data.bars import (
     intraday_chart_lookback_start_utc,
 )
 from app.market_data.momentum import is_regular_session_bar
+from app.market_data.release_impact import release_impact
 from app.market_data.vwap import SessionVwapState
 from app.scanners.noise_area_study import chart_view
 from app.services.market_clock import ET
@@ -317,6 +318,16 @@ async def get_noise_area(symbol: str, request: Request) -> dict:
     now = datetime.now(timezone.utc)
     bars = await get_5m_bars_through(clients, symbol, now.astimezone(ET).date())
     return {"symbol": symbol, "sessions": await asyncio.to_thread(chart_view, bars, now)}
+
+
+@router.get("/{symbol}/release-impact")
+async def get_release_impact(symbol: str, request: Request, t: int = Query(description="Unix seconds of the release")) -> dict:
+    """A scheduled release and what it did to this symbol before (market_data.release_impact)."""
+    clients = request.app.state.alpaca_clients
+    history = getattr(request.app.state, "macro_history", None)
+    if not clients.settings.has_credentials or history is None:
+        raise HTTPException(status_code=503, detail="Alpaca credentials or the calendar not configured")
+    return await release_impact(clients, history, symbol.upper(), t, datetime.now(timezone.utc))
 
 
 @router.get("/{symbol}/bars")

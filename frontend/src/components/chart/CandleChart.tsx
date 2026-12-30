@@ -141,6 +141,10 @@ interface CandleChartProps {
   /** A bar carrying a 📰 pin was clicked. Receives the publish times of
    * the stories pinned there — the id the info panel can find them by. */
   onNewsClick?: (newsTimes: number[]) => void;
+  /** A scheduled release was clicked: its line of text, its line ahead or
+   * the candle it landed in. Unix seconds; empty when a click opened news
+   * alone. */
+  onReleaseClick?: (releaseTimes: number[]) => void;
   /** Tint premarket/after-hours bars TradingView-style. Off on daily and
    * coarser charts, where one bar spans whole sessions and the tint would
    * describe nothing. */
@@ -694,6 +698,7 @@ export function CandleChart({
   focusTrade,
   news = [],
   onNewsClick,
+  onReleaseClick,
   shadeSessions = false,
   drawings = NO_DRAWINGS,
   drawTool = null,
@@ -941,6 +946,10 @@ export function CandleChart({
   const newsPinsRef = useRef<Map<number, number[]>>(new Map());
   const onNewsClickRef = useRef(onNewsClick);
   onNewsClickRef.current = onNewsClick;
+  // Per candle, the moments of the releases marked on it.
+  const releasePinsRef = useRef<Map<number, number[]>>(new Map());
+  const onReleaseClickRef = useRef(onReleaseClick);
+  onReleaseClickRef.current = onReleaseClick;
   // Read by the mousedown/mousemove/mouseup handlers below, which are
   // subscribed once in the mount effect and can't close over per-render
   // props -- same reason onNewsClickRef exists.
@@ -1116,12 +1125,20 @@ export function CandleChart({
     // panel scrolls to and highlights them). Bar-level rather than
     // glyph-level on purpose: the markers plugin has no hit-testing of its
     // own, and the whole column is a far easier click target than an emoji.
-    const handleClick = (param: { time?: Time }) => {
+    const handleClick = (param: { time?: Time; point?: { x: number; y: number } }) => {
       // With a drawing tool in hand the click places a line (see the
       // drawing effect below), it does not open the news under it.
-      if (param.time == null || drawToolRef.current) return;
-      const hit = newsPinsRef.current.get(param.time as number);
-      if (hit && hit.length > 0) onNewsClickRef.current?.(hit);
+      if (drawToolRef.current) return;
+      const ahead = param.point ? (releaseLinesRef.current?.releaseAt(param.point.x, param.point.y) ?? null) : null;
+      if (ahead !== null) {
+        onReleaseClickRef.current?.([ahead]);
+        return;
+      }
+      if (param.time == null) return;
+      const released = releasePinsRef.current.get(param.time as number) ?? [];
+      const hit = newsPinsRef.current.get(param.time as number) ?? [];
+      if (released.length > 0 || hit.length > 0) onReleaseClickRef.current?.(released);
+      if (hit.length > 0) onNewsClickRef.current?.(hit);
     };
     chart.subscribeClick(handleClick);
 
@@ -1937,6 +1954,7 @@ export function CandleChart({
     // when something happened, and on a 15m or daily chart that is rarely a
     // candle's own start -- unsnapped, the library has no bar to hang it on.
     const bandColors = new Map<number, string>();
+    const releasePins = new Map<number, number[]>();
     indicators.forEach((indicator) => {
       if (indicator.kind !== "marker") return;
       Object.entries(indicator.series).forEach(([subName, value]) => {
@@ -1953,9 +1971,13 @@ export function CandleChart({
             text: marker.text,
           });
           if (indicator.band) bandColors.set(time, indicator.band);
+          if (indicator.name === "Macro Releases") {
+            releasePins.set(time as number, [...(releasePins.get(time as number) ?? []), marker.time]);
+          }
         });
       });
     });
+    releasePinsRef.current = releasePins;
     eventBandsRef.current?.setData(
       bandColors.size === 0
         ? []
@@ -2638,9 +2660,15 @@ export function CandleChart({
         // Under the noise area's own line, which the canvas draws at the top.
         <div className={`chart-releases${noiseArea ? " below-note" : ""}`}>
           {releases.map((r) => (
-            <span key={r.t} className={r.out ? "out" : undefined}>
+            <button
+              key={r.t}
+              type="button"
+              className={r.out ? "out" : undefined}
+              title="Forecast, result and what it did before"
+              onClick={() => onReleaseClick?.([r.t])}
+            >
               <strong>{r.clock}</strong> {r.text}
-            </span>
+            </button>
           ))}
         </div>
       )}

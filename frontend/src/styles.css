@@ -1607,7 +1607,22 @@ a.symbol-news-headline {
   top: 26px;
 }
 
-.chart-releases .out {
+.chart-releases button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.chart-releases button:hover {
+  text-decoration: underline;
+}
+
+.chart-releases button.out {
   color: var(--text-secondary);
 }
 
@@ -3598,6 +3613,42 @@ a.news-feed-headline:hover {
   border-radius: 6px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
   font-size: 12px;
+}
+
+/* With both open on one candle: releases above, stories below. */
+.chart-news-popover.above {
+  max-height: 48%;
+}
+
+.chart-news-popover.below {
+  top: 50%;
+  max-height: 48%;
+}
+
+.release-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 2px 0;
+}
+
+.release-figures span {
+  color: var(--text-secondary);
+}
+
+.release-figures strong {
+  font-size: 14px;
+}
+
+.release-verdict {
+  font-weight: 600;
+}
+
+.release-note {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .chart-news-popover-header {

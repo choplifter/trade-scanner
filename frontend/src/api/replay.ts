@@ -6,6 +6,7 @@
 
 import type { NoiseSession } from "../utils/noiseArea";
 import type { Release } from "../utils/releases";
+import type { ReleaseImpact } from "../utils/releaseImpact";
 import { deleteJson, getJson, patchJson, postJson } from "./http";
 import { setReplaySession } from "./replayMode";
 import { getTradingMode, setTradingMode } from "./tradingMode";
@@ -137,6 +138,11 @@ export function getReplayHistory(symbol: string, timeframe: string, extended: bo
 /** getReleases as of the replay clock: no result before its minute. */
 export function getReplayReleases(): Promise<{ releases: Release[] }> {
   return getJson<{ releases: Release[] }>("/replay/releases");
+}
+
+/** getReleaseImpact as of the replay clock. */
+export function getReplayReleaseImpact(symbol: string, t: number): Promise<ReleaseImpact> {
+  return getJson<ReleaseImpact>(`/replay/release-impact/${encodeURIComponent(symbol)}?t=${t}`);
 }
 
 /** getNoiseArea as of the replay clock. */

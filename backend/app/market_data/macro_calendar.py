@@ -103,6 +103,9 @@ class MacroEvent:
     expected: str | None = field(default=None, compare=False)
     actual: str | None = field(default=None, compare=False)
     major: bool = field(default=True, compare=False)
+    previous: str | None = field(default=None, compare=False)
+    # Result against forecast: 1 above, -1 below, 0 as expected.
+    surprise: int | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         return {"date": self.date.isoformat(), "label": self.label, "event": self.event}
@@ -130,10 +133,16 @@ def _figure(value, unit) -> str | None:
     return f"{text}{unit if unit in ('%', 'K', 'M', 'B', 'T') else ''}"
 
 
+def _surprise(estimate, actual) -> int | None:
+    if not isinstance(estimate, (int, float)) or not isinstance(actual, (int, float)):
+        return None
+    return (actual > estimate) - (actual < estimate)
+
+
 def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
     """macro_events_from_rows plus CHART_PATTERNS, with their figures."""
     rows = [r for r in rows or [] if isinstance(r, dict) and r.get("country") == "US"]
-    figures: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    figures: dict[tuple[str, str], dict] = {}
     for row in rows:
         name, day = row.get("event", ""), str(row.get("date"))[:10]
         label = _label_in(FIGURE_PATTERNS, name)
@@ -142,14 +151,20 @@ def chart_events_from_rows(rows, start: date, end: date) -> list[MacroEvent]:
             if label is None or label in {own for _, own in FIGURE_PATTERNS}:
                 continue
         unit = row.get("unit")
-        figures.setdefault((day, label), (_figure(row.get("estimate"), unit), _figure(row.get("actual"), unit)))
+        estimate, actual = row.get("estimate"), row.get("actual")
+        figures.setdefault(
+            (day, label),
+            {
+                "expected": _figure(estimate, unit),
+                "actual": _figure(actual, unit),
+                "previous": _figure(row.get("previous"), unit),
+                "surprise": _surprise(estimate, actual),
+            },
+        )
     events = macro_events_from_rows(rows, start, end) + [
         replace(e, major=False) for e in macro_events_from_rows(rows, start, end, label_of=lambda n: _label_in(CHART_PATTERNS, n))
     ]
-    out = []
-    for e in events:
-        expected, actual = figures.get((e.date.isoformat(), e.label), (None, None))
-        out.append(replace(e, expected=expected, actual=actual))
+    out = [replace(e, **figures.get((e.date.isoformat(), e.label), {})) for e in events]
     return sorted(out, key=lambda e: (e.date, e.label))
 
 

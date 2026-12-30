@@ -33,6 +33,7 @@ from app.market_data.bars import (
 from app.market_data.vwap import SessionVwapState
 from app.options.occ import try_parse_occ
 from app.market_data.macro_calendar import releases_at
+from app.market_data.release_impact import release_impact
 from app.replay.engine import load_replay_engine
 from app.replay.loop import BAR_STEP, broadcast_views, run_side_effects
 from app.replay.options_engine import day_of
@@ -423,6 +424,19 @@ async def get_replay_releases(request: Request, user: dict = Depends(get_current
     session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
     as_of = datetime.fromisoformat(session["as_of"])
     return {"releases": await releases_at(getattr(request.app.state, "macro_history", None), as_of)}
+
+
+@router.get("/release-impact/{symbol}")
+async def get_replay_release_impact(
+    symbol: str, request: Request, t: int = Query(), user: dict = Depends(get_current_user)
+) -> dict:
+    """/symbols/{symbol}/release-impact as of the replay clock."""
+    session = _session_or_404(await request.app.state.replay_store.get(user["id"]))
+    history = getattr(request.app.state, "macro_history", None)
+    if history is None:
+        raise HTTPException(status_code=503, detail="The calendar is not configured")
+    as_of = datetime.fromisoformat(session["as_of"])
+    return await release_impact(request.app.state.alpaca_clients, history, symbol.upper(), t, as_of)
 
 
 @router.get("/indicators/{symbol}")
