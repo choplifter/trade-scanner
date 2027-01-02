@@ -132,15 +132,15 @@ def test_first_at_or_after_lands_on_the_next_available_bar():
     bars = {"AAA": _session([11.0, 22.0])}
     engine = _engine(bars)
     first, second = engine.timestamps
-    assert engine.first_at_or_after(first) == first + _BAR
-    assert engine.first_at_or_after(first + timedelta(minutes=1)) == second + _BAR
+    assert engine.first_at_or_after(first) == first
+    assert engine.first_at_or_after(first + timedelta(minutes=1)) == second
     assert engine.first_at_or_after(second + timedelta(days=1)) is None
 
 
 def test_start_and_end_span_the_available_range():
     bars = {"AAA": _session([11.0, 22.0, 33.0])}
     engine = _engine(bars)
-    assert engine.start == engine.timestamps[0] + _BAR
+    assert engine.start == engine.timestamps[0]
     assert engine.end == engine.timestamps[-1] + _BAR
 
 
@@ -355,3 +355,20 @@ def test_the_running_candle_is_stamped_in_the_feeds_timezone():
     bars = engine.bars_up_to("AAA", as_of)
     assert len(bars) == 2
     pd.to_datetime(pd.Series([b.timestamp for b in bars]))
+
+
+def test_a_session_starts_at_the_bell_with_the_premarket_behind_it():
+    premarket = _session([10.5, 10.6], start=time(9, 20))
+    engine = _engine({"AAA": premarket + _session([12.0, 12.5])})
+    bell = datetime.combine(_DAY, time(9, 30), tzinfo=ET)
+    assert engine.start == engine.first_at_or_after(datetime.combine(_DAY, time(0), tzinfo=ET)) == bell
+    assert [b.close for b in engine.bars_up_to("AAA", bell)] == [10.5, 10.6]
+    assert engine.reference_price("AAA", bell) == 10.6
+    assert engine.snapshot_views(bell, 0.0)["gainers"] == []
+
+
+def test_the_bell_does_not_show_yesterdays_ranking():
+    engine = _engine({"AAA": _session([12.0])})
+    tomorrow = datetime.combine(_DAY + timedelta(days=1), time(9, 30), tzinfo=ET)
+    assert engine.snapshot_views(tomorrow, 0.0)["gainers"] == []
+    assert engine.day_high("AAA", tomorrow) is None

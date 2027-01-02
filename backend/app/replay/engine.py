@@ -144,8 +144,8 @@ class ReplayEngine:
 
     @property
     def start(self) -> datetime | None:
-        """The first moment with a finished candle."""
-        return self.timestamps[0] + _BAR_LENGTH if self.timestamps else None
+        """The open of the first candle, before any of it has traded."""
+        return self.timestamps[0] if self.timestamps else None
 
     @property
     def end(self) -> datetime | None:
@@ -156,16 +156,20 @@ class ReplayEngine:
         return self.timestamps[i] if i >= 0 else None
 
     def first_at_or_after(self, as_of: datetime) -> datetime | None:
-        """Where a newly started session's clock should land -- the end of the
-        first bar on or after the caller's requested start, since a raw calendar
+        """Where a newly started session's clock should land -- the open of
+        the first bar on or after the caller's requested start, since a raw calendar
         date rarely lines up with a session's first 5-minute bar (premarket
         gaps, weekends, holidays)."""
         i = bisect_left(self.timestamps, as_of)
-        return self.timestamps[i] + _BAR_LENGTH if i < len(self.timestamps) else None
+        return self.timestamps[i] if i < len(self.timestamps) else None
 
     def _cohort(self, as_of: datetime) -> list:
+        """The day's last finished candle; nothing at the bell, where the
+        last one is yesterday's."""
         ts = self._at_or_before(as_of)
-        return self._rows_by_ts[ts] if ts is not None else []
+        if ts is None or ts < _midnight(as_of):
+            return []
+        return self._rows_by_ts[ts]
 
     def symbol_rows(self, as_of: datetime) -> list[ScannerRow]:
         """Every session symbol in the order given at /start, unranked and
