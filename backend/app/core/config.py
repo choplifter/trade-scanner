@@ -171,8 +171,8 @@ class Settings(BaseSettings):
     # bounds the loop's own polling granularity -- keep it well under the
     # fastest supported speed's per-bar interval.
     replay_pacing_check_interval: float = 1.0
-    # Wall-clock seconds per 5-minute bar at speed=1x (300s -> real-time,
-    # i.e. one bar every five real minutes). Defaults far faster than
+    # Wall-clock seconds per step of the clock (1, 3 or 5 minutes, the
+    # session's choice) at speed=1x. Defaults far faster than
     # real-time since the point of replay is compressing a session into a
     # practice-length sitting, not literally re-living it minute for minute.
     replay_bar_seconds: float = 3.0

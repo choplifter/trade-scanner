@@ -35,10 +35,19 @@ from app.ws.connection_manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
 
-# Public: also the increment routers/replay.py's manual /step endpoint
-# applies -- one step is defined as exactly one pacing-loop tick, whether
-# the loop or the user triggers it.
-BAR_STEP = timedelta(minutes=5)
+# How far one tick may move the clock, in minutes; the session holds the
+# user's choice.
+STEP_MINUTES = (1, 3, 5)
+
+
+def moved(as_of: datetime, minutes: int, direction: int = 1) -> datetime:
+    """The next (or, with -1, the previous) mark of a `minutes` grid. Public:
+    routers/replay.py's manual /step uses it too, so one step is exactly one
+    pacing-loop tick. On a grid rather than a plain sum, so that a clock left
+    at 10:03 by 1-minute steps goes to 10:05, where a candle ends."""
+    step, at = minutes * 60, as_of.timestamp()
+    mark = (at // step + 1) * step if direction > 0 else (-(-at // step) - 1) * step
+    return as_of + timedelta(seconds=mark - at)
 
 
 def topic_for(user_id: int, scanner: str) -> str:
@@ -73,6 +82,8 @@ async def run_side_effects(
     endpoints, so stepping while paused fills exactly like playing."""
     working = await sim_store.working_orders_by_symbol(user_id)
     if working:
+        for symbol in working:
+            await engine.prepare_price(clients, symbol, as_of)
         prices = {
             symbol: price
             for symbol in working
@@ -145,7 +156,7 @@ async def _advance_one(
     if engine is None:
         return
 
-    as_of = datetime.fromisoformat(session["as_of"]) + BAR_STEP
+    as_of = moved(datetime.fromisoformat(session["as_of"]), session["step_minutes"])
     if engine.end is not None and as_of > engine.end:
         # Ran off the end of the fetched range -- stop rather than freeze
         # silently on the last bar, so the UI can tell the difference.

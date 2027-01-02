@@ -139,14 +139,16 @@ def test_quote_at_never_returns_a_bar_after_as_of_and_keeps_the_last_print():
     atm_call = format_occ("XYZ", EXPIRY_PAST, "call", 100.0)
     deep_call = format_occ("XYZ", EXPIRY_PAST, "call", 95.0)
     assert engine.quote_at(atm_call, _et(DAY, 9, 30)) is None
-    at_945 = engine.quote_at(atm_call, _et(DAY, 9, 45))
-    assert at_945 is not None and at_945.close == 1.80  # a bar stamped at as_of counts
+    # A bar counts once its minute is over.
+    assert engine.quote_at(atm_call, _et(DAY, 9, 45)).close == 1.50
+    at_946 = engine.quote_at(atm_call, _et(DAY, 9, 46))
+    assert at_946 is not None and at_946.close == 1.80
     at_959 = engine.quote_at(atm_call, _et(DAY, 9, 59))
     assert at_959 is not None and at_959.close == 1.80
     # The deep call's only print at 09:32 is still "the price" at 14:00.
     stale = engine.quote_at(deep_call, _et(DAY, 14, 0))
     assert stale is not None and stale.close == 5.60 and stale.at == _et(DAY, 9, 32)
-    assert [b.close for b in engine.bars_up_to(atm_call, _et(DAY, 10, 0))] == [1.50, 1.80, 2.10]
+    assert [b.close for b in engine.bars_up_to(atm_call, _et(DAY, 10, 1))] == [1.50, 1.80, 2.10]
     # One request for the whole expiry, both kinds.
     assert len(fixture.bars_requests) == 1 and len(fixture.bars_requests[0]) == 6
 
@@ -154,7 +156,7 @@ def test_quote_at_never_returns_a_bar_after_as_of_and_keeps_the_last_print():
 def test_chain_is_synthetic_from_the_bar_close_with_solved_iv():
     fixture = _default_fixture()
     engine = _engine(fixture)
-    as_of = _et(DAY, 10, 0)
+    as_of = _et(DAY, 10, 5)
     chain = asyncio.run(engine.chain("XYZ", EXPIRY_PAST, as_of))
     assert chain.feed == "replay" and chain.as_of == as_of
     assert chain.spot == 100.9  # the underlying's own bars, no session engine
@@ -166,7 +168,7 @@ def test_chain_is_synthetic_from_the_bar_close_with_solved_iv():
     # Quoted in cents, like a real market.
     assert call.bid == round(2.10 - slip, 2) and call.ask == round(2.10 + slip, 2)
     assert call.open_interest == 0 and call.bid_size is None
-    assert call.last_at == as_of
+    assert call.last_at == _et(DAY, 10, 0)
     assert call.iv is not None and call.iv > 0
     assert call.delta is not None and 0 < call.delta < 1
     assert call.theta is not None and call.theta < 0
@@ -192,7 +194,9 @@ def test_spot_prefers_the_session_engine_then_falls_back_to_own_bars():
     engine = _engine(_default_fixture(), spot_fn=spot_fn)
     assert asyncio.run(engine.spot("XYZ", _et(DAY, 10, 0))) == 123.0
     engine = _engine(_default_fixture())
-    assert asyncio.run(engine.spot("XYZ", _et(DAY, 9, 36))) == 100.4
+    assert asyncio.run(engine.spot("XYZ", _et(DAY, 9, 41))) == 100.4
+    # The 9:35 candle still runs at 9:36.
+    assert asyncio.run(engine.spot("XYZ", _et(DAY, 9, 36))) == 100.0
     assert asyncio.run(engine.spot("XYZ", _et(DAY, 9, 0))) is None
 
 
@@ -215,7 +219,7 @@ def test_no_iv_for_a_zero_dte_contract_minutes_before_the_close():
 
 def test_replay_quote_source_fixes_the_moment():
     engine = _engine(_default_fixture())
-    as_of = _et(DAY, 10, 0)
+    as_of = _et(DAY, 10, 5)
     source = ReplayQuoteSource(engine, as_of)
     assert source.feed == "replay"
     assert source.now().date() == DAY and source.now().tzinfo is not None

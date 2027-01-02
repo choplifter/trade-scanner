@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getReplayIndicators } from "../api/replay";
+import { getReplayIndicators, type ReplayBarMinutes } from "../api/replay";
 import type { IndicatorResult } from "../types/alpaca";
 
 export interface ReplayIndicatorsState {
@@ -30,6 +30,7 @@ export function useReplayIndicators(
   asOf: string | null,
   timeframe = "1Min",
   extended = false,
+  minutes: ReplayBarMinutes = 5,
 ): ReplayIndicatorsState {
   const [state, setState] = useState<Omit<ReplayIndicatorsState, "loading" | "error">>(EMPTY);
   const [loading, setLoading] = useState(false);
@@ -40,13 +41,13 @@ export function useReplayIndicators(
   useEffect(() => {
     setState(EMPTY);
     setError(null);
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, minutes]);
 
   useEffect(() => {
     if (!symbol || !asOf) return;
     let cancelled = false;
     setLoading((current) => current || state.indicators.length === 0);
-    getReplayIndicators(symbol, timeframe, extended)
+    getReplayIndicators(symbol, timeframe, extended, minutes)
       .then((res) => {
         if (cancelled) return;
         setState({ vwap: res.vwap, vwapPremarket: res.vwap_premarket, indicators: res.indicators });
@@ -65,7 +66,7 @@ export function useReplayIndicators(
     // Deliberately not depending on `state` here: it's read only to seed the
     // initial loading flag for a fetch already triggered by symbol/asOf --
     // adding it would refetch on every update this same effect just produced.
-  }, [symbol, asOf, timeframe, extended]);
+  }, [symbol, asOf, timeframe, extended, minutes]);
 
   return { ...state, loading, error };
 }

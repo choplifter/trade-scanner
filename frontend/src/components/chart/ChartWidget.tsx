@@ -405,10 +405,8 @@ export function ChartWidget({
     }
   }
   // While the logged-in user has a replay session, the chart switches its
-  // bars (1m/3m/5m/15m -- a 3m chart shows the 5m bars, see the
-  // aggregateBars call below; the others are clean multiples of replay's native
-  // 5-minute resolution via aggregateBars below) to the clipped-to-as_of
-  // replay source instead of live data -- see routers/replay.py's
+  // bars (1m/3m from 1-minute bars, everything longer from 5-minute ones,
+  // both through aggregateBars below) to the clipped-to-as_of replay source instead of live data -- see routers/replay.py's
   // /bars/{symbol} (ReplayEngine.bars_up_to). Any symbol, not just the
   // session's own: the backend fetches a symbol outside the session on
   // first request (ReplayEngine.ensure_bars), so SPY from the watchlist
@@ -442,7 +440,8 @@ export function ChartWidget({
     option.kind === "historical" && !usingReplayBars ? (option.alpacaTimeframe ?? null) : null,
     extendedCandles,
   );
-  const replay = useReplayBars(usingReplayBars ? symbol : null, replaySession?.as_of ?? null);
+  const replayMinutes = option.kind === "intraday" && !contract && (option.minutes ?? 1) < 5 ? 1 : 5;
+  const replay = useReplayBars(usingReplayBars ? symbol : null, replaySession?.as_of ?? null, replayMinutes);
   const replayHistory = useReplayHistory(
     usingReplayBars && !contract ? symbol : null,
     option.kind === "historical" ? (option.alpacaTimeframe ?? null) : null,
@@ -454,6 +453,7 @@ export function ChartWidget({
     replaySession?.as_of ?? null,
     option.alpacaTimeframe ?? "1Min",
     extendedCandles,
+    replayMinutes,
   );
   // The schedule goes with the Macro Releases markers: those can only sit on
   // candles that exist, this says and draws what is still ahead.
@@ -799,20 +799,15 @@ export function ChartWidget({
       if (usingReplayBars) {
         // VWAP/indicators come from a separate fetch (useReplayIndicators)
         // rather than replay.bars itself -- see
-        // routers/replay.py's /indicators/{symbol}. They're computed at
-        // 5-minute resolution (replay's native bar size, not live's
-        // 1-minute), so an EMA here reads slower than its live counterpart
-        // at the same nominal length; still no historical NBBO quotes, so
-        // spread-derived indicators remain unavailable either way.
-        // A stock replays from 5-minute bars, so a candle size that does not
-        // divide into them (3m) shows them as they are rather than cutting
-        // each one into a misdated 3-minute bucket. A contract replays from
-        // 1-minute bars and takes any size.
-        const minutes = option.minutes ?? 1;
+        // routers/replay.py's /indicators/{symbol}. They're computed on
+        // the same bars as the candles (replayMinutes), so their points
+        // pair up by position; there are no historical NBBO quotes, so
+        // spread-derived indicators remain unavailable. A contract replays
+        // from 1-minute bars and takes any candle size.
         return aggregateBars(
           replay.bars,
           contract ? premium.vwap : vwapFromPremarket ? replayIndicators.vwapPremarket : replayIndicators.vwap,
-          contract || minutes === 1 || minutes % 5 === 0 ? minutes : 5,
+          option.minutes ?? 1,
           contract ? [] : replayIndicators.indicators,
         );
       }
@@ -923,7 +918,7 @@ export function ChartWidget({
 
   // Prefers the finer-grained live feed's own latest tick over the
   // (possibly coarser-aggregated) displayed series, same as before replay
-  // existed. While replaying, the finest source is the 5-minute bars.
+  // existed. While replaying, both end at the replay clock.
   const lastPrice =
     newestBars[newestBars.length - 1]?.c ??
     displayed.bars[displayed.bars.length - 1]?.c ??

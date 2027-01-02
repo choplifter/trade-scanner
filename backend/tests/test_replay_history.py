@@ -71,8 +71,12 @@ def test_the_hour_chart_gets_the_levels_of_the_minute_chart(monkeypatch):
 
     monkeypatch.setattr(replay, "get_historical_bars", native)
     monkeypatch.setattr(replay, "get_rth_session_bars", session_bars)
+
+    async def price_is_there(clients, symbol, as_of):
+        return None
+
     minute = [_bar(AS_OF - timedelta(minutes=5 * i)) for i in range(20, 0, -1)]
-    engine = SimpleNamespace(has_bars=lambda s: True, bars_up_to=lambda s, t: minute)
+    engine = SimpleNamespace(has_bars=lambda s: True, bars_up_to=lambda s, t: minute, prepare_price=price_is_there)
     engines = ReplayEngineCache()
     engines.put(1, engine)
     state = SimpleNamespace(
@@ -81,7 +85,7 @@ def test_the_hour_chart_gets_the_levels_of_the_minute_chart(monkeypatch):
     request = SimpleNamespace(app=SimpleNamespace(state=state))
 
     def levels(timeframe):
-        answer = asyncio.run(replay.get_replay_indicators("QQQ", request, timeframe, False, {"id": 1}))
+        answer = asyncio.run(replay.get_replay_indicators("QQQ", request, timeframe, False, 5, {"id": 1}))
         return next(i["series"] for i in answer["indicators"] if i["name"] == "Market Structure")
 
     assert levels("1Min")

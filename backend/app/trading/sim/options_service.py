@@ -445,6 +445,7 @@ def replay_quote_source(
     if engine is None:
 
         async def spot_fn(underlying: str, at: datetime) -> float | None:
+            await replay_engine.prepare_price(clients, underlying, at)
             return replay_engine.reference_price(underlying, at)
 
         engine = ReplayOptionsEngine(clients, spot_fn=spot_fn)

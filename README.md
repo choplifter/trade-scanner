@@ -1980,11 +1980,23 @@ day, which is how you rehearse a strategy at the weekend.
   replay panel and the Options widget say so, with a one-click way back.
 - **Any symbol replays in the chart.** The session's symbol list decides
   what the ranked scanner views contain; the chart is not limited to it.
-  Select SPY from the watchlist during a replay and its 5-minute bars are
+  Select SPY from the watchlist during a replay and its bars are
   fetched on first request (`ReplayEngine.ensure_bars`, same disk cache)
   and clipped to the clock like everything else. The option chain already
   worked this way (the replay option engine fetches an underlying's own
   bars when the session lacks it).
+- **1m and 3m candles, and the step size.** Charts of 5 minutes and longer
+  are built from 5-minute bars, 1m and 3m ones from 1-minute bars of the
+  replayed day and the two before it (`ReplayEngine.ensure_minutes`, fetched
+  for the symbols looked at or traded, not for the whole session). The
+  select beside *Step* sets how far a step or a tick moves the clock: 1, 3
+  or 5 minutes. Inside a 5-minute candle the longer charts show it forming,
+  and orders fill at the minute's price. The ranked lists stay on finished
+  5-minute candles.
+- **The clock is a moment.** At 10:05 the candle stamped 10:00 is over and
+  shown; the one stamped 10:05 has only begun. Until January 2027 the clock
+  showed the candle carrying its own stamp, five minutes ahead of the
+  releases, the noise area and the option chain beside it.
 - **The risk chart's what-if sliders.** Under the ticket's payoff chart,
   *Time* moves the model's clock forward by hours and *IV* scales every
   leg's implied volatility (±50 %); a dotted third line shows the position
@@ -2021,7 +2033,7 @@ day, which is how you rehearse a strategy at the weekend.
   and snapshots the paper account sees. In a replay: the contracts that
   existed on the replayed day (Alpaca lists expired contracts, from
   February 2024 on) and their **1-minute bars**, read at the replay clock
-  -- the last print at or before `as_of` is the price. Alpaca keeps no
+  -- the last print of a minute over by `as_of` is the price. Alpaca keeps no
   historical bid/ask, IV, greeks or intraday open interest for options,
   so a replayed chain is synthetic where it has to be: **Bid\*/Ask\*** are
   the last print ± `max(2 %, $0.01)`, **IV** is solved from that print by

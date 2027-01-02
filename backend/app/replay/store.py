@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS replay_sessions (
     speed REAL NOT NULL DEFAULT 1.0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    hand_picked INTEGER NOT NULL DEFAULT 0
+    hand_picked INTEGER NOT NULL DEFAULT 0,
+    step_minutes INTEGER NOT NULL DEFAULT 5
 );
 """
 
@@ -64,6 +65,8 @@ class ReplayStore:
             present = {row[1] for row in conn.execute("PRAGMA table_info(replay_sessions)")}
             if "hand_picked" not in present:
                 conn.execute("ALTER TABLE replay_sessions ADD COLUMN hand_picked INTEGER NOT NULL DEFAULT 0")
+            if "step_minutes" not in present:
+                conn.execute("ALTER TABLE replay_sessions ADD COLUMN step_minutes INTEGER NOT NULL DEFAULT 5")
 
     async def init_schema(self) -> None:
         await asyncio.to_thread(self._init_schema_sync)
@@ -125,7 +128,7 @@ class ReplayStore:
         return _row_to_session(row) if row else None
 
     async def update(self, user_id: int, **fields) -> dict | None:
-        """Partial update (as_of/playing/speed) -- what play/pause/seek/speed
+        """Partial update (as_of/playing/speed/step_minutes) -- what play/pause/seek/speed
         endpoints call. Returns None if the user has no session (start was
         never called), which the router turns into a 404."""
         return await asyncio.to_thread(self._update_sync, user_id, fields, datetime.now(UTC).isoformat())

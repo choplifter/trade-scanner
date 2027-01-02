@@ -7,6 +7,7 @@ import {
   playReplay,
   seekReplay,
   setReplaySpeed,
+  setReplayStepSize,
   startReplay,
   stepReplay,
   stopReplay,
@@ -30,6 +31,7 @@ const VIEWS = [
 ] as const;
 
 const SPEED_CHOICES = [1, 2, 5, 10, 20];
+const STEP_CHOICES = [1, 3, 5];
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -133,7 +135,7 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
 
   const symbols = parseSymbols(symbolsInput);
 
-  // Left/Right steps the replay clock one bar at a time -- same
+  // Left/Right moves the replay clock one step at a time -- same
   // not-while-typing guard TradingWidget.tsx's own hotkeys use, which as a
   // side effect also excludes the focused seek slider above (an <input>
   // itself), so its own native arrow-key nudging never double-fires
@@ -224,7 +226,7 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
               type="button"
               className="tab"
               disabled={busy}
-              title="Step back one bar (←)"
+              title={`Step back ${session.step_minutes} min (←)`}
               onClick={() => run(() => stepReplay("backward"))}
             >
               ◀ Step
@@ -241,14 +243,29 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
               type="button"
               className="tab"
               disabled={busy}
-              title="Step forward one bar (→)"
+              title={`Step forward ${session.step_minutes} min (→)`}
               onClick={() => run(() => stepReplay("forward"))}
             >
               Step ▶
             </button>
             <select
+              value={session.step_minutes}
+              disabled={busy}
+              title="How far one step moves the clock, also while playing"
+              aria-label="Step size"
+              onChange={(e) => run(() => setReplayStepSize(Number(e.target.value)))}
+            >
+              {STEP_CHOICES.map((m) => (
+                <option key={m} value={m}>
+                  {m} min
+                </option>
+              ))}
+            </select>
+            <select
               value={session.speed}
               disabled={busy}
+              title="Playback speed"
+              aria-label="Playback speed"
               onChange={(e) => run(() => setReplaySpeed(Number(e.target.value)))}
             >
               {SPEED_CHOICES.map((s) => (
@@ -299,7 +316,7 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
 
           <p className="screener-summary">
             Reduced fidelity: no news, momentum alarm, strategy signals, or fundamentals --
-            replayed from 5-minute bars only.
+            lists are ranked from 5-minute bars.
           </p>
 
           {/* Ranking a handful of symbols the user chose says nothing. */}

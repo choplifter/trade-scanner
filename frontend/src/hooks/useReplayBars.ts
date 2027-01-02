@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getReplayBars } from "../api/replay";
+import { getReplayBars, type ReplayBarMinutes } from "../api/replay";
 import type { Bar } from "../types/alpaca";
 
 export interface ReplayBarsState {
@@ -21,23 +21,27 @@ export interface ReplayBarsState {
  * candle by candle in step with the ranked scanner rows instead of
  * sitting frozen on whatever it showed when the symbol was first selected.
  */
-export function useReplayBars(symbol: string | null, asOf: string | null): ReplayBarsState {
+export function useReplayBars(
+  symbol: string | null,
+  asOf: string | null,
+  minutes: ReplayBarMinutes = 5,
+): ReplayBarsState {
   const [bars, setBars] = useState<Bar[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A stale chart from the previous symbol must not linger while the new
+  // A stale chart from the previous symbol or bar size must not linger while the new
   // one's first fetch is in flight.
   useEffect(() => {
     setBars([]);
     setError(null);
-  }, [symbol]);
+  }, [symbol, minutes]);
 
   useEffect(() => {
     if (!symbol || !asOf) return;
     let cancelled = false;
     setLoading((current) => current || bars.length === 0);
-    getReplayBars(symbol)
+    getReplayBars(symbol, minutes)
       .then((res) => {
         if (cancelled) return;
         setBars(res.bars);
@@ -57,7 +61,7 @@ export function useReplayBars(symbol: string | null, asOf: string | null): Repla
     // initial loading flag for a fetch already triggered by symbol/asOf --
     // adding it would refetch on every bar update this same effect just
     // produced.
-  }, [symbol, asOf]);
+  }, [symbol, asOf, minutes]);
 
   return { bars, loading, error };
 }

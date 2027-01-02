@@ -35,7 +35,7 @@ from app.options.occ import try_parse_occ
 from app.market_data.macro_calendar import releases_at
 from app.market_data.release_impact import release_impact
 from app.replay.engine import load_replay_engine
-from app.replay.loop import BAR_STEP, broadcast_views, run_side_effects
+from app.replay.loop import STEP_MINUTES, broadcast_views, moved, run_side_effects
 from app.replay.options_engine import day_of
 from app.scanners.noise_area_study import chart_view
 from app.services.market_clock import ET
@@ -84,6 +84,10 @@ class SeekRequest(BaseModel):
 
 class StepRequest(BaseModel):
     direction: Literal["forward", "backward"] = "forward"
+
+
+class StepSizeRequest(BaseModel):
+    minutes: int
 
 
 class SpeedRequest(BaseModel):
@@ -236,16 +240,20 @@ async def seek_replay(body: SeekRequest, request: Request, user: dict = Depends(
 
 
 def _stepped_as_of(
-    as_of: datetime, direction: Literal["forward", "backward"], start: datetime | None, end: datetime | None
+    as_of: datetime,
+    direction: Literal["forward", "backward"],
+    start: datetime | None,
+    end: datetime | None,
+    minutes: int = 5,
 ) -> datetime:
-    """One BAR_STEP forward or backward from `as_of`, clamped to
+    """One step forward or backward from `as_of`, clamped to
     [start, end] -- the fetched range's own bounds, past which there is
     nothing to show. `start`/`end` of None (engine not resident, e.g. right
     after a server restart -- see get_replay_bars) skips clamping on that
     side; a subsequent request rebuilds the engine and read paths reconcile
     normally, same graceful fallback used elsewhere in this router.
     """
-    stepped = as_of + (BAR_STEP if direction == "forward" else -BAR_STEP)
+    stepped = moved(as_of, minutes, 1 if direction == "forward" else -1)
     if start is not None and stepped < start:
         return start
     if end is not None and stepped > end:
@@ -255,8 +263,8 @@ def _stepped_as_of(
 
 @router.post("/step")
 async def step_replay(body: StepRequest, request: Request, user: dict = Depends(get_current_user)) -> dict:
-    """Move the replay clock by exactly one bar -- the manual counterpart to
-    one pacing-loop tick (see BAR_STEP's docstring in app.replay.loop), for
+    """Move the replay clock by exactly one step -- the manual counterpart to
+    one pacing-loop tick (see app.replay.loop.moved), for
     studying a session bar-by-bar instead of watching it auto-play.
 
     Always pauses (playing=0) in the same update as the new as_of: a step is
@@ -268,7 +276,11 @@ async def step_replay(body: StepRequest, request: Request, user: dict = Depends(
     engine = await _engine(request, session)
     as_of = datetime.fromisoformat(session["as_of"])
     new_as_of = _stepped_as_of(
-        as_of, body.direction, engine.start if engine else None, engine.end if engine else None
+        as_of,
+        body.direction,
+        engine.start if engine else None,
+        engine.end if engine else None,
+        session["step_minutes"],
     )
     session = await request.app.state.replay_store.update(user["id"], as_of=new_as_of.isoformat(), playing=0)
     await _after_move(request, user["id"], session)
@@ -282,11 +294,27 @@ async def set_speed(body: SpeedRequest, request: Request, user: dict = Depends(g
     return await _state_payload(request, session)
 
 
+@router.patch("/step-size")
+async def set_step_size(body: StepSizeRequest, request: Request, user: dict = Depends(get_current_user)) -> dict:
+    """How far a step or a tick moves the clock; the clock stays where it is."""
+    if body.minutes not in STEP_MINUTES:
+        raise HTTPException(status_code=422, detail=f"The step is one of {', '.join(map(str, STEP_MINUTES))} minutes")
+    _session_or_404(await request.app.state.replay_store.get(user["id"]))
+    session = await request.app.state.replay_store.update(user["id"], step_minutes=body.minutes)
+    return await _state_payload(request, session)
+
+
 @router.get("/bars/{symbol}")
-async def get_replay_bars(symbol: str, request: Request, user: dict = Depends(get_current_user)) -> dict:
+async def get_replay_bars(
+    symbol: str,
+    request: Request,
+    minutes: int = Query(default=5),
+    user: dict = Depends(get_current_user),
+) -> dict:
     """5-minute bars for `symbol` from the start of this session's fetched
     range through the current as_of -- what the replay chart draws (see
-    ReplayEngine.bars_up_to). Clipped server-side rather than sending the
+    ReplayEngine.bars_up_to) -- or, with `minutes=1`, the 1-minute bars of
+    the last few days (minutes_up_to), for candles shorter than five. Clipped server-side rather than sending the
     whole fetched range and trusting the client to slice it, so a replay
     chart can never show a bar the clock hasn't reached yet, even
     transiently -- the entire point of "replay" is not seeing the future.
@@ -320,9 +348,26 @@ async def get_replay_bars(symbol: str, request: Request, user: dict = Depends(ge
             logger.exception("Replay option bars failed for %s", parsed.symbol)
             return {"symbol": parsed.symbol, "bars": []}
         return {"symbol": parsed.symbol, "bars": [_bar_to_dict(b) for b in option_engine.bars_up_to(parsed.symbol, as_of)]}
-    await _ensure_replay_bars(request, engine, session, symbol.upper())
-    bars = engine.bars_up_to(symbol.upper(), as_of)
+    bars = await _replay_bars(request, engine, session, symbol.upper(), as_of, minutes)
     return {"symbol": symbol.upper(), "bars": [_bar_to_dict(b) for b in bars]}
+
+
+async def _replay_bars(request: Request, engine, session: dict, symbol: str, as_of: datetime, minutes: int) -> list:
+    """One reading for /bars and /indicators: the chart pairs their points
+    by position."""
+    if minutes not in (1, 5):
+        raise HTTPException(status_code=422, detail="A replay has bars of 1 or 5 minutes")
+    await _ensure_replay_bars(request, engine, session, symbol)
+    clients = request.app.state.alpaca_clients
+    if minutes == 1:
+        try:
+            await engine.ensure_minutes(clients, symbol, as_of)
+        except Exception:
+            logger.exception("Replay minute bars failed for %s", symbol)
+            raise HTTPException(status_code=502, detail="Failed to fetch 1-minute bars") from None
+        return engine.minutes_up_to(symbol, as_of)
+    await engine.prepare_price(clients, symbol, as_of)
+    return engine.bars_up_to(symbol, as_of)
 
 
 async def _ensure_replay_bars(request: Request, engine, session: dict, symbol: str) -> None:
@@ -445,6 +490,7 @@ async def get_replay_indicators(
     request: Request,
     timeframe: str = Query(default="1Min"),
     extended: bool = Query(default=False),
+    minutes: int = Query(default=5),
     user: dict = Depends(get_current_user),
 ) -> dict:
     """VWAP + the same reference-line/overlay indicators the live chart
@@ -470,8 +516,7 @@ async def get_replay_indicators(
 
     symbol = symbol.upper()
     as_of = datetime.fromisoformat(session["as_of"])
-    await _ensure_replay_bars(request, engine, session, symbol)
-    minute_bars = engine.bars_up_to(symbol, as_of)
+    minute_bars = await _replay_bars(request, engine, session, symbol, as_of, minutes)
 
     clients = request.app.state.alpaca_clients
     weekly_bars, monthly_bars, hourly_bars, chart_bars = await asyncio.gather(

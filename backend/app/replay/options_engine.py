@@ -51,6 +51,10 @@ from app.services.market_clock import ET
 
 logger = logging.getLogger(__name__)
 
+# Bars are stamped with their start; each counts once it is over.
+_MINUTE = timedelta(minutes=1)
+_UNDERLYING_BAR = timedelta(minutes=5)
+
 # A print older than this at as_of is flagged as stale on the chain.
 STALE_AFTER = timedelta(minutes=30)
 
@@ -236,7 +240,7 @@ class ReplayOptionsEngine:
             if price:
                 return float(price)
         times, bars = await self._underlying_bars(underlying, day_of(as_of))
-        idx = bisect_right(times, as_of) - 1
+        idx = bisect_right(times, as_of - _UNDERLYING_BAR) - 1
         if idx < 0:
             return None
         return float(bars[idx].close)
@@ -358,13 +362,13 @@ class ReplayOptionsEngine:
         return out
 
     def quote_at(self, symbol: str, as_of: datetime) -> BarQuote | None:
-        """The last minute bar at or before `as_of` (same rule as
-        ReplayEngine.bars_up_to: a bar stamped at as_of counts)."""
+        """The last minute bar that was over at `as_of` (same rule as
+        ReplayEngine.bars_up_to)."""
         series = self._series.get(symbol)
         if series is None:
             return None
         times, bars = series
-        idx = bisect_right(times, as_of) - 1
+        idx = bisect_right(times, as_of - _MINUTE) - 1
         if idx < 0:
             return None
         bar = bars[idx]
@@ -375,7 +379,7 @@ class ReplayOptionsEngine:
         if series is None:
             return []
         times, bars = series
-        return bars[: bisect_right(times, as_of)]
+        return bars[: bisect_right(times, as_of - _MINUTE)]
 
     # --- the chain ------------------------------------------------------------
 

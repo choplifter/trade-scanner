@@ -22,10 +22,11 @@ import hashlib
 import logging
 import pickle
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-from alpaca.data.requests import OptionBarsRequest
+from alpaca.data.enums import Adjustment
+from alpaca.data.requests import OptionBarsRequest, StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
 from app.alpaca.client import AlpacaClients
@@ -85,6 +86,46 @@ async def get_cached_5m_bars_multi(
         logger.exception("Failed writing bar cache to %s -- continuing without it", path)
 
     return bars_by_symbol
+
+
+async def get_cached_stock_minute_bars(
+    clients: AlpacaClients, symbol: str, start: datetime, end: datetime, cache_dir: Path = DEFAULT_CACHE_DIR,
+    max_age_hours: float = 12.0,
+) -> list:
+    """A stock's 1-minute bars over [start, end] -- what a history replay
+    draws its 1- and 3-minute candles from. Split-adjusted and on disk for
+    `max_age_hours`, as the 5-minute bars beside them are: kept longer, a
+    split since the fetch would put the two on different prices."""
+    now = datetime.now(timezone.utc)
+    finished = end < now
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(f"stk1m:{symbol}:{start.isoformat()}:{end.isoformat()}".encode()).hexdigest()[:20]
+    path = cache_dir / f"{digest}.pkl"
+    if finished and path.exists():
+        try:
+            with path.open("rb") as f:
+                cached = pickle.load(f)
+            if time.time() - cached["fetched_at"] < max_age_hours * 3600:
+                return cached["bars"]
+        except Exception:
+            logger.exception("Failed reading cached minute bars at %s -- refetching", path)
+    request = StockBarsRequest(
+        symbol_or_symbols=symbol,
+        timeframe=TimeFrame.Minute,
+        start=start,
+        end=end if finished else None,
+        feed=clients.feed,
+        adjustment=Adjustment.SPLIT,
+    )
+    bar_set = await asyncio.to_thread(clients.data.get_stock_bars, request)
+    bars = list(bar_set.data.get(symbol, []))
+    if finished and bars:
+        try:
+            with path.open("wb") as f:
+                pickle.dump({"fetched_at": time.time(), "bars": bars}, f)
+        except Exception:
+            logger.exception("Failed writing minute bar cache to %s -- continuing without it", path)
+    return bars
 
 
 # Alpaca accepts many symbols per option-bars request; chunking keeps one

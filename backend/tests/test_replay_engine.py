@@ -5,6 +5,7 @@ from app.replay.engine import ReplayEngine
 from app.services.market_clock import ET
 
 _DAY = date(2026, 1, 5)  # a real NYSE session
+_BAR = timedelta(minutes=5)  # a bar counts once it is over
 
 
 @dataclass
@@ -68,7 +69,7 @@ def test_gainers_and_losers_rank_the_cohort_at_a_given_timestamp():
     # each should lead its own view and appear in neither of the other's.
     bars = {"AAA": _session([12.0]), "BBB": _session([8.0])}
     engine = _engine(bars)
-    as_of = engine.timestamps[0]
+    as_of = engine.timestamps[0] + _BAR
 
     views = engine.snapshot_views(as_of, min_dollar_volume=0.0)
     assert [r.symbol for r in views["gainers"]][:1] == ["AAA"]
@@ -80,7 +81,7 @@ def test_gainers_and_losers_rank_the_cohort_at_a_given_timestamp():
 def test_snapshot_views_uses_the_nearest_bar_at_or_before_as_of():
     bars = {"AAA": _session([11.0, 22.0])}
     engine = _engine(bars)
-    first, second = engine.timestamps
+    first, second = (t + _BAR for t in engine.timestamps)
 
     # Between the two bars -- must read as the first bar's state, not the
     # second's (no look-ahead) and not empty (a real bar did happen).
@@ -101,7 +102,7 @@ def test_snapshot_views_empty_before_the_first_timestamp():
 def test_reference_price_and_day_high_match_the_ranked_row():
     bars = {"AAA": _session([11.0, 22.0])}
     engine = _engine(bars)
-    ts = engine.timestamps[1]
+    ts = engine.timestamps[1] + _BAR
     assert engine.reference_price("AAA", ts) == 22.0
     assert engine.day_high("AAA", ts) == 22.0
     assert engine.reference_price("ZZZ", ts) is None
@@ -110,7 +111,7 @@ def test_reference_price_and_day_high_match_the_ranked_row():
 def test_bars_up_to_never_includes_a_bar_after_as_of():
     bars = {"AAA": _session([11.0, 22.0, 33.0])}
     engine = _engine(bars)
-    first, second, _third = [b.timestamp for b in bars["AAA"]]
+    first, second, _third = [b.timestamp + _BAR for b in bars["AAA"]]
 
     assert [b.close for b in engine.bars_up_to("AAA", first)] == [11.0]
     assert [b.close for b in engine.bars_up_to("AAA", second)] == [11.0, 22.0]
@@ -131,16 +132,16 @@ def test_first_at_or_after_lands_on_the_next_available_bar():
     bars = {"AAA": _session([11.0, 22.0])}
     engine = _engine(bars)
     first, second = engine.timestamps
-    assert engine.first_at_or_after(first) == first
-    assert engine.first_at_or_after(first + timedelta(minutes=1)) == second
+    assert engine.first_at_or_after(first) == first + _BAR
+    assert engine.first_at_or_after(first + timedelta(minutes=1)) == second + _BAR
     assert engine.first_at_or_after(second + timedelta(days=1)) is None
 
 
 def test_start_and_end_span_the_available_range():
     bars = {"AAA": _session([11.0, 22.0, 33.0])}
     engine = _engine(bars)
-    assert engine.start == engine.timestamps[0]
-    assert engine.end == engine.timestamps[-1]
+    assert engine.start == engine.timestamps[0] + _BAR
+    assert engine.end == engine.timestamps[-1] + _BAR
 
 
 def test_empty_bars_yield_no_timestamps_and_empty_views():
@@ -155,7 +156,7 @@ def test_ensure_bars_fetches_a_symbol_outside_the_session_for_the_chart_only():
     import asyncio
 
     engine = _engine({"AAA": _session([12.0, 12.5])})
-    as_of = engine.timestamps[-1]
+    as_of = engine.timestamps[-1] + _BAR
     calls: list[list[str]] = []
 
     async def fetch(_clients, symbols, _lookback, cache_dir=None):
@@ -195,7 +196,7 @@ def test_the_symbol_list_has_every_symbol_in_the_given_order():
     # Neither ranked nor filtered by dollar volume; BBB's bars start later.
     bars = {"BBB": _session([8.0], start=time(9, 40)), "AAA": _session([12.0, 12.5, 13.0, 13.5])}
     engine = _engine(bars)
-    first, second, third, fourth = engine.timestamps
+    first, second, third, fourth = (t + _BAR for t in engine.timestamps)
     listed = lambda at: [(r.symbol, r.last_price) for r in engine.snapshot_views(at, 1e12)["symbols"]]  # noqa: E731
     assert listed(second) == [("AAA", 12.5)]
     assert listed(third) == [("BBB", 8.0), ("AAA", 13.0)]
@@ -221,7 +222,7 @@ def test_a_moved_clock_reaches_the_open_tables():
             sent.append((topic, payload["rows"][0]["last_price"]))
 
     settings = SimpleNamespace(scanner_min_dollar_volume=0.0)
-    asyncio.run(broadcast_views(7, engine, engine.timestamps[1], Manager(), settings))
+    asyncio.run(broadcast_views(7, engine, engine.timestamps[1] + _BAR, Manager(), settings))
     assert sent == [(topic_for(7, "symbols"), 12.5)]
 
 
@@ -249,6 +250,108 @@ def test_the_session_remembers_who_chose_the_symbols(tmp_path):
         old = await store.get(1)
         picked = await store.start(1, ["QQQ"], "d", "d", 3, "d", hand_picked=True)
         derived = await store.start(1, ["AAA"], "d", "d", 3, "d")
+        assert (old["step_minutes"], picked["step_minutes"]) == (5, 5)
+        assert (await store.update(1, step_minutes=1))["step_minutes"] == 1
+        # The choice outlives the session.
+        assert (await store.start(1, ["QQQ"], "d", "d", 3, "d"))["step_minutes"] == 1
         return old["hand_picked"], picked["hand_picked"], derived["hand_picked"]
 
     assert asyncio.run(run()) == (False, True, False)
+
+
+def _minutes(closes: list[float], start: time = time(9, 30), day: date = _DAY):
+    first = datetime.combine(day, start, tzinfo=ET)
+    return [_Bar(volume=10.0, close=c, timestamp=first + timedelta(minutes=i)) for i, c in enumerate(closes)]
+
+
+def _with_minutes(engine: ReplayEngine, symbol: str, minutes: list, as_of: datetime) -> list:
+    import asyncio
+
+    calls = []
+
+    async def fetch(_clients, symbol, start, end):
+        calls.append((symbol, start, end))
+        return minutes
+
+    asyncio.run(engine.ensure_minutes(None, symbol, as_of, fetch=fetch))
+    asyncio.run(engine.ensure_minutes(None, symbol, as_of, fetch=fetch))
+    assert len(calls) == 1
+    return calls
+
+
+def test_the_running_minute_and_the_running_candle_are_not_known():
+    engine = _engine({"AAA": _session([11.0, 22.0])})
+    opened = engine.timestamps[0]
+    at = lambda m: opened + timedelta(minutes=m)  # noqa: E731
+    # At the stamp of a candle none of it has traded yet.
+    assert engine.bars_up_to("AAA", at(0)) == []
+    calls = _with_minutes(engine, "AAA", _minutes([10.1, 10.9, 10.4, 10.5, 11.0, 21.0, 20.0]), at(2))
+    # The replayed day and the two sessions before it, over the New Year.
+    assert [d.astimezone(ET).date() for d in calls[0][1:]] == [date(2025, 12, 31), date(2026, 1, 6)]
+
+    assert [b.close for b in engine.minutes_up_to("AAA", at(2))] == [10.1, 10.9]
+    [forming] = engine.bars_up_to("AAA", at(3))
+    assert (forming.timestamp, forming.open, forming.high, forming.low, forming.close) == (opened, 10.1, 10.9, 10.1, 10.4)
+    assert forming.volume == 30.0
+    assert engine.reference_price("AAA", at(3)) == 10.4
+    # Over: the fetched candle itself, and the next one begins with its first minute.
+    assert [b.close for b in engine.bars_up_to("AAA", at(5))] == [11.0]
+    assert [b.close for b in engine.bars_up_to("AAA", at(6))] == [11.0, 21.0]
+
+
+def test_the_list_moves_with_the_minutes_the_chart_has():
+    engine = _engine({"AAA": _session([11.0, 22.0]), "BBB": _session([8.0, 9.0])})
+    as_of = engine.timestamps[1] + timedelta(minutes=2)
+    _with_minutes(engine, "AAA", _minutes([11.0, 11.0, 11.0, 11.0, 11.0, 13.0, 12.0]), as_of)
+    rows = {r.symbol: r for r in engine.snapshot_views(as_of, 0.0)["symbols"]}
+    assert (rows["AAA"].last_price, round(rows["AAA"].pct_change, 1), rows["AAA"].day_high) == (12.0, 20.0, 13.0)
+    assert rows["BBB"].last_price == 8.0
+    assert engine.day_high("AAA", as_of) == 13.0
+
+
+def test_minutes_of_another_day_are_not_used():
+    engine = _engine({"AAA": _session([11.0])})
+    as_of = engine.timestamps[0] + timedelta(minutes=2)
+    _with_minutes(engine, "AAA", _minutes([10.1, 10.2]), as_of)
+    assert engine.minutes_up_to("AAA", as_of + timedelta(days=1)) == []
+    assert engine.reference_price("AAA", as_of + timedelta(days=1)) is None
+
+
+def test_a_price_inside_a_candle_survives_a_failed_minute_fetch(monkeypatch):
+    import asyncio
+
+    from app.replay import engine as module
+
+    fetches = 0
+
+    async def broken(*_args):
+        nonlocal fetches
+        fetches += 1
+        raise RuntimeError("no feed")
+
+    monkeypatch.setattr(module, "get_cached_stock_minute_bars", broken)
+    engine = _engine({"AAA": _session([11.0, 22.0])})
+    end = engine.timestamps[0] + _BAR
+    asyncio.run(engine.prepare_price(None, "AAA", end))
+    assert fetches == 0  # on a mark the candle has the price
+    asyncio.run(engine.prepare_price(None, "AAA", end + timedelta(minutes=2)))
+    assert fetches == 1
+    assert engine.reference_price("AAA", end + timedelta(minutes=2)) == 11.0
+
+
+def test_the_running_candle_is_stamped_in_the_feeds_timezone():
+    """The strategy indicators read the stamps as one pandas column, which
+    fails on two timezone objects even if both mean UTC."""
+    import pandas as pd
+    from datetime import timezone
+
+    feed_utc = timezone(timedelta(0), "feed")
+    five, minutes = _session([11.0, 22.0]), _minutes([10.1, 10.9, 10.4, 10.5, 11.0, 21.0])
+    for bar in five + minutes:
+        bar.timestamp = bar.timestamp.astimezone(feed_utc)
+    engine = _engine({"AAA": five})
+    as_of = (engine.timestamps[1] + timedelta(minutes=1)).astimezone(timezone.utc)
+    _with_minutes(engine, "AAA", minutes, as_of)
+    bars = engine.bars_up_to("AAA", as_of)
+    assert len(bars) == 2
+    pd.to_datetime(pd.Series([b.timestamp for b in bars]))

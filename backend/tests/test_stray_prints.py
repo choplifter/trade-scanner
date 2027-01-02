@@ -62,8 +62,8 @@ def test_the_replay_judges_a_wick_by_what_the_clock_has_reached():
     bars = _bars(_BELL.replace(hour=8, minute=0), [672.4, 672.2, 672.0, 671.9, 672.0, 672.1, 672.0, 661.0])
     bars[6].low = 660.0
     engine = ReplayEngine({"QQQ": bars}, {}, [])
-    assert engine.bars_up_to("QQQ", bars[6].timestamp)[-1].low == 672.0
-    assert engine.bars_up_to("QQQ", bars[7].timestamp)[6].low == 660.0
+    assert engine.bars_up_to("QQQ", bars[7].timestamp)[-1].low == 672.0
+    assert engine.bars_up_to("QQQ", bars[7].timestamp + timedelta(minutes=5))[6].low == 660.0
 
 
 def test_a_streamed_bar_is_trimmed_by_the_minutes_the_chart_loaded(monkeypatch):

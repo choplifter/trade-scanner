@@ -108,8 +108,8 @@ export function seekReplay(asOf: string): Promise<ReplayStateResponse> {
   return postJson<ReplayStateResponse>("/replay/seek", { as_of: asOf }).then(sync);
 }
 
-/** Moves the replay clock by exactly one bar -- the manual counterpart to
- * one pacing-loop tick (see BAR_STEP in backend/app/replay/loop.py) --
+/** Moves the replay clock by one step (setReplayStepSize) -- the manual
+ * counterpart to one pacing-loop tick (moved() in backend/app/replay/loop.py) --
  * and pauses, so the pacing loop doesn't immediately overwrite a step the
  * user just took. See routers/replay.py's /step. */
 export function stepReplay(direction: "forward" | "backward" = "forward"): Promise<ReplayStateResponse> {
@@ -120,11 +120,19 @@ export function setReplaySpeed(speed: number): Promise<ReplayStateResponse> {
   return patchJson<ReplayStateResponse>("/replay/speed", { speed }).then(sync);
 }
 
-/** `symbol`'s 5-minute bars clipped to the session's current as_of -- see
+export function setReplayStepSize(minutes: number): Promise<ReplayStateResponse> {
+  return patchJson<ReplayStateResponse>("/replay/step-size", { minutes }).then(sync);
+}
+
+/** The bars a replayed chart is built from: 1-minute ones of the last few
+ * days for candles shorter than five minutes, 5-minute ones otherwise. */
+export type ReplayBarMinutes = 1 | 5;
+
+/** `symbol`'s bars clipped to the session's current as_of -- see
  * ReplayEngine.bars_up_to. The server does the clipping, not this call:
  * there's nothing here to slice a "future" bar off of even transiently. */
-export function getReplayBars(symbol: string): Promise<{ symbol: string; bars: Bar[] }> {
-  return getJson<{ symbol: string; bars: Bar[] }>(`/replay/bars/${encodeURIComponent(symbol)}`);
+export function getReplayBars(symbol: string, minutes: ReplayBarMinutes = 5): Promise<{ symbol: string; bars: Bar[] }> {
+  return getJson<{ symbol: string; bars: Bar[] }>(`/replay/bars/${encodeURIComponent(symbol)}?minutes=${minutes}`);
 }
 
 /** The candles of a 1Hour..1Month chart that were complete at the replay
@@ -163,9 +171,14 @@ export interface ReplayIndicatorsResponse {
  * call rather than folded into getReplayBars: this one costs real Alpaca
  * calls for weekly/monthly/hourly bars, so it doesn't need to be refetched
  * on every clock tick as eagerly as the candles themselves. */
-export function getReplayIndicators(symbol: string, timeframe = "1Min", extended = false): Promise<ReplayIndicatorsResponse> {
+export function getReplayIndicators(
+  symbol: string,
+  timeframe = "1Min",
+  extended = false,
+  minutes: ReplayBarMinutes = 5,
+): Promise<ReplayIndicatorsResponse> {
   return getJson<ReplayIndicatorsResponse>(
-    `/replay/indicators/${encodeURIComponent(symbol)}?timeframe=${timeframe}${extended ? "&extended=true" : ""}`,
+    `/replay/indicators/${encodeURIComponent(symbol)}?timeframe=${timeframe}&minutes=${minutes}${extended ? "&extended=true" : ""}`,
   );
 }
 

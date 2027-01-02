@@ -25,6 +25,10 @@ bias), no spread % (no historical NBBO quotes fetched anywhere). Callers
 building a ScannerRow from a replayed row leave all of those at their
 schema defaults (None/False/[]) rather than fabricating a value.
 
+The clock is a moment, not a bar: at 10:05 the candle stamped 10:00 is over
+and known, the one stamped 10:05 has just begun. Everything here answers with
+what had ended by `as_of`.
+
 Bars are held in memory only, never persisted -- the live app has never
 persisted bar data anywhere (see app.market_data.bars' own module
 docstring), and a ReplayEngine follows that same discipline. Only the
@@ -40,15 +44,15 @@ below -- e.g. after a server restart.
 import asyncio
 import logging
 from bisect import bisect_left, bisect_right
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from app.alpaca.client import AlpacaClients
 from app.market_data.bars import get_daily_bars_multi
-from app.market_data.stray_prints import without_strays
+from app.market_data.stray_prints import TrimmedBar, without_strays
 from app.market_data.volume_profile import DEFAULT_REFERENCE_SYMBOL, build_fraction_curve
 from app.scanners.backtest import _WARMUP_CALENDAR_PADDING_DAYS, _HistoricalNews
-from app.scanners.bar_cache import DEFAULT_CACHE_DIR, get_cached_5m_bars_multi
-from app.services.market_clock import ET
+from app.scanners.bar_cache import DEFAULT_CACHE_DIR, get_cached_5m_bars_multi, get_cached_stock_minute_bars
+from app.services.market_clock import ET, PREMARKET_START, sessions_between
 from app.scanners.engine import _rank_gainers, _rank_losers, _rank_most_active
 from app.scanners.intraday_backtest import build_rows_by_timestamp, previous_closes
 from app.scanners.rvol_backtest import trailing_avg_daily_volume
@@ -57,6 +61,10 @@ from app.scanners.schemas import ScannerRow
 logger = logging.getLogger(__name__)
 
 _BAR_LENGTH = timedelta(minutes=5)
+_MINUTE = timedelta(minutes=1)
+# Trading days of 1-minute bars behind a 1- or 3-minute chart. Fewer than
+# the live chart's ten: a replay sends them again on every step.
+MINUTE_SESSIONS = 3
 # No historical headline source exists (see module docstring) -- every
 # lookup returns None, same stand-in app.scanners.backtest already uses to
 # feed the live ranking functions when there's nothing to feed them.
@@ -72,7 +80,7 @@ def _row_to_scanner_row(row) -> ScannerRow:
     return ScannerRow(
         symbol=row.symbol,
         last_price=row.last_price,
-        prev_close=row.last_price - row.last_price * row.pct_change / 100.0 if row.pct_change != -100 else 0.0,
+        prev_close=row.last_price / (1 + row.pct_change / 100.0) if row.pct_change != -100 else 0.0,
         pct_change=row.pct_change,
         gap_pct=row.gap_pct,
         volume_today=row.volume_today,
@@ -110,6 +118,10 @@ class ReplayEngine:
         # symbol -> (index of the replayed day's first bar, the bars before
         # it without stray prints): a clock tick trims only its own day.
         self._settled: dict[str, tuple[int, list]] = {}
+        # symbol -> (replayed day, earlier minutes without stray prints, the
+        # day's minutes as fetched): see ensure_minutes.
+        self._minutes: dict[str, tuple[date, list, list]] = {}
+        self._minute_locks: dict[str, asyncio.Lock] = {}
         avg_vol_by_date = trailing_avg_daily_volume(daily_bars_by_symbol)
         prev_close_by_date = previous_closes(daily_bars_by_symbol)
         rows_by_ts, _exit_price, _session_bars = build_rows_by_timestamp(
@@ -132,23 +144,24 @@ class ReplayEngine:
 
     @property
     def start(self) -> datetime | None:
-        return self.timestamps[0] if self.timestamps else None
+        """The first moment with a finished candle."""
+        return self.timestamps[0] + _BAR_LENGTH if self.timestamps else None
 
     @property
     def end(self) -> datetime | None:
-        return self.timestamps[-1] if self.timestamps else None
+        return self.timestamps[-1] + _BAR_LENGTH if self.timestamps else None
 
     def _at_or_before(self, as_of: datetime) -> datetime | None:
-        i = bisect_right(self.timestamps, as_of) - 1
+        i = bisect_right(self.timestamps, as_of - _BAR_LENGTH) - 1
         return self.timestamps[i] if i >= 0 else None
 
     def first_at_or_after(self, as_of: datetime) -> datetime | None:
-        """Where a newly started session's clock should land -- the first
-        bar on or after the caller's requested start, since a raw calendar
+        """Where a newly started session's clock should land -- the end of the
+        first bar on or after the caller's requested start, since a raw calendar
         date rarely lines up with a session's first 5-minute bar (premarket
         gaps, weekends, holidays)."""
         i = bisect_left(self.timestamps, as_of)
-        return self.timestamps[i] if i < len(self.timestamps) else None
+        return self.timestamps[i] + _BAR_LENGTH if i < len(self.timestamps) else None
 
     def _cohort(self, as_of: datetime) -> list:
         ts = self._at_or_before(as_of)
@@ -160,11 +173,28 @@ class ReplayEngine:
         traded yet that day is left out."""
         day = as_of.astimezone(ET).date()
         out = []
-        for times, rows in self._rows_by_symbol.values():
-            i = bisect_right(times, as_of) - 1
+        for symbol, (times, rows) in self._rows_by_symbol.items():
+            i = bisect_right(times, as_of - _BAR_LENGTH) - 1
             if i >= 0 and times[i].astimezone(ET).date() == day:
-                out.append(_row_to_scanner_row(rows[i]))
+                out.append(self._with_forming(symbol, _row_to_scanner_row(rows[i]), as_of))
         return out
+
+    def _with_forming(self, symbol: str, row: ScannerRow, as_of: datetime) -> ScannerRow:
+        """The row moved on by the minutes since its last whole candle, where
+        the chart has them: list and chart show one price."""
+        forming = self._forming(symbol, as_of)
+        if forming is None:
+            return row
+        change = (forming.close / row.prev_close - 1) * 100 if row.prev_close else row.pct_change
+        return row.model_copy(
+            update={
+                "last_price": forming.close,
+                "pct_change": change,
+                "volume_today": row.volume_today + forming.volume,
+                "day_high": max(row.day_high, forming.high),
+                "day_low": min(row.day_low, forming.low),
+            }
+        )
 
     def snapshot_views(self, as_of: datetime, min_dollar_volume: float) -> dict[str, list[ScannerRow]]:
         """symbol_rows as "symbols", and the three fixed live views, as they would have read at `as_of` --
@@ -187,16 +217,19 @@ class ReplayEngine:
 
     def reference_price(self, symbol: str, as_of: datetime) -> float | None:
         """What SimOrderService.reference_price returns for a live symbol --
-        the price a replayed order should size/fill against."""
-        for row in self._cohort(as_of):
-            if row.symbol == symbol:
-                return row.last_price
-        return None
+        the price a replayed order should size/fill against: the last one the
+        chart shows at `as_of`, None before the day's first trade. Call
+        prepare_price first where the clock may stand inside a candle."""
+        bars = self.bars_up_to(symbol, as_of)
+        if not bars or bars[-1].timestamp < _midnight(as_of):
+            return None
+        return float(bars[-1].close)
 
     def day_high(self, symbol: str, as_of: datetime) -> float | None:
         for row in self._cohort(as_of):
             if row.symbol == symbol:
-                return row.day_high
+                forming = self._forming(symbol, as_of)
+                return max(row.day_high, forming.high) if forming else row.day_high
         return None
 
     def has_bars(self, symbol: str) -> bool:
@@ -232,32 +265,113 @@ class ReplayEngine:
                 self._bars_by_symbol[s] = list(fetched.get(s) or [])
 
     def bars_up_to(self, symbol: str, as_of: datetime) -> list:
-        """This symbol's 5-minute bars from the start of the fetched range
-        through `as_of` (inclusive) -- what the replay chart draws, so it
-        never shows a bar the replayed clock hasn't reached yet. Stray
-        prints outside the regular session are trimmed (see stray_prints),
-        after the cut: a wick is judged by the closes known at `as_of`.
-        Returns the fetched bars (Alpaca's own Bar objects, or trimmed ones
-        with the same fields, not _IntradayRow):
-        routers/replay.py serializes them with the exact _bar_to_dict
-        routers/symbols.py's live bars endpoint already uses, so the
-        frontend's chart needs zero changes to render a replayed candle
-        the same way it renders a live one.
+        """This symbol's 5-minute candles from the start of the fetched range
+        as they stood at `as_of` -- what the replay chart draws, so it never
+        shows a price the replayed clock hasn't reached yet. Between two
+        5-minute marks the last one is the candle still forming, built from
+        the minutes that are over (see ensure_minutes; without them it is
+        left out). Stray prints outside the regular session are trimmed (see
+        stray_prints), after the cut: a wick is judged by the closes known at
+        `as_of`. Returns the fetched bars (Alpaca's own Bar objects, or ones
+        with the same fields, not _IntradayRow), which routers/replay.py
+        serializes with the _bar_to_dict the live bars endpoint uses.
         """
         bars = self._bars_by_symbol.get(symbol) or []
-        # Alpaca returns each symbol's own bars already in chronological
-        # order, so bisecting directly against their timestamps -- rather
-        # than a linear scan -- is safe and matches the bisect approach
-        # already used against self.timestamps elsewhere in this class.
-        times = [b.timestamp for b in bars]
-        idx = bisect_right(times, as_of)
-        midnight = datetime.combine(as_of.astimezone(ET).date(), time(0), tzinfo=ET)
-        first = min(bisect_left(times, midnight), idx)
+        idx = _ended_by(bars, as_of, _BAR_LENGTH)
+        first = min(bisect_left(bars, _midnight(as_of), key=_stamp), idx)
         settled = self._settled.get(symbol)
         if settled is None or settled[0] != first:
             settled = (first, without_strays(bars[:first]))
             self._settled[symbol] = settled
-        return settled[1] + without_strays(bars[first:idx])
+        forming = self._forming(symbol, as_of)
+        return settled[1] + without_strays(bars[first:idx] + ([forming] if forming else []))
+
+    # --- minutes ----------------------------------------------------------
+
+    async def ensure_minutes(self, clients: AlpacaClients, symbol: str, as_of: datetime, fetch=None) -> None:
+        """Hold `symbol`'s 1-minute bars of the replayed day and the
+        MINUTE_SESSIONS - 1 before it. Only for what is looked at or traded:
+        minutes for a whole session's universe would make starting one slow.
+        One that returns nothing is remembered as empty. Raises what the
+        fetch raises. `fetch` exists for tests."""
+        symbol, day = symbol.upper(), as_of.astimezone(ET).date()
+        if self._minutes.get(symbol, (None,))[0] == day:
+            return
+        async with self._minute_locks.setdefault(symbol, asyncio.Lock()):
+            if self._minutes.get(symbol, (None,))[0] == day:
+                return
+            start, end = await asyncio.to_thread(_minute_window, day)
+            bars = await (fetch or get_cached_stock_minute_bars)(clients, symbol, start, end)
+            first = bisect_left(bars, _midnight(as_of), key=_stamp)
+            before = await asyncio.to_thread(without_strays, bars[:first])
+            self._minutes[symbol] = (day, before, bars[first:])
+
+    async def prepare_price(self, clients: AlpacaClients, symbol: str, as_of: datetime) -> None:
+        """Before reference_price: between two 5-minute marks the price is a
+        minute's. Without the minutes it stays the last candle's."""
+        if as_of.timestamp() % _BAR_LENGTH.total_seconds() == 0:
+            return
+        try:
+            await self.ensure_minutes(clients, symbol, as_of)
+        except Exception:
+            logger.exception("Replay minute bars failed for %s", symbol)
+
+    def minutes_up_to(self, symbol: str, as_of: datetime) -> list:
+        """The 1-minute bars ensure_minutes holds, as known at `as_of`."""
+        held = self._minutes.get(symbol)
+        if held is None or held[0] != as_of.astimezone(ET).date():
+            return []
+        _day, before, bars = held
+        return before + without_strays(bars[: _ended_by(bars, as_of, _MINUTE)])
+
+    def _forming(self, symbol: str, as_of: datetime) -> TrimmedBar | None:
+        held = self._minutes.get(symbol)
+        if held is None or held[0] != as_of.astimezone(ET).date():
+            return None
+        seconds = as_of.timestamp() % _BAR_LENGTH.total_seconds()
+        opened = as_of - timedelta(seconds=seconds)
+        bars = held[2]
+        part = bars[bisect_left(bars, opened, key=_stamp) : _ended_by(bars, as_of, _MINUTE)]
+        if not part:
+            return None
+        volume = sum(b.volume for b in part)
+        priced = [(getattr(b, "vwap", None) or b.close) * b.volume for b in part]
+        return TrimmedBar(
+            symbol=symbol,
+            # In the feed's own timezone object: pandas refuses a column with two.
+            timestamp=opened.astimezone(part[0].timestamp.tzinfo),
+            open=part[0].open,
+            high=max(b.high for b in part),
+            low=min(b.low for b in part),
+            close=part[-1].close,
+            volume=volume,
+            trade_count=None,
+            vwap=sum(priced) / volume if volume else None,
+        )
+
+
+def _stamp(bar) -> datetime:
+    return bar.timestamp
+
+
+def _ended_by(bars: list, as_of: datetime, length: timedelta) -> int:
+    """How many of `bars` (chronological) were over at `as_of`. A bar is
+    stamped with its start: one stamped 10:00 holds the prices up to its end."""
+    return bisect_right(bars, as_of - length, key=_stamp)
+
+
+def _midnight(as_of: datetime) -> datetime:
+    return datetime.combine(as_of.astimezone(ET).date(), time(0), tzinfo=ET)
+
+
+def _minute_window(day: date) -> tuple[datetime, datetime]:
+    """MINUTE_SESSIONS trading days ending with `day`, extended hours too."""
+    sessions = sorted(d for d in sessions_between(day - timedelta(days=14), day) if d < day)
+    first = sessions[-(MINUTE_SESSIONS - 1)] if len(sessions) >= MINUTE_SESSIONS - 1 else day
+    return (
+        datetime.combine(first, PREMARKET_START, tzinfo=ET),
+        datetime.combine(day + timedelta(days=1), time(0), tzinfo=ET),
+    )
 
 
 async def load_replay_engine(

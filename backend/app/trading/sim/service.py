@@ -246,6 +246,7 @@ class SimOrderService:
     async def reference_price(self, symbol: str) -> float | None:
         if self._replay is not None:
             replay_engine, as_of = self._replay
+            await replay_engine.prepare_price(self._clients, symbol, as_of)
             return replay_engine.reference_price(symbol, as_of)
 
         row = getattr(self._engine, "rows", {}).get(symbol) if self._engine else None

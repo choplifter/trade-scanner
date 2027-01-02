@@ -13,6 +13,8 @@ export interface ReplaySession {
   as_of: string;
   playing: boolean;
   speed: number;
+  /** How far a step or a tick moves the clock: 1, 3 or 5 minutes. */
+  step_minutes: number;
   created_at: string;
   updated_at: string;
 }
