@@ -257,6 +257,10 @@ class SpreadTicket(BaseModel):
     # net mid", resolved server-side at preview time. Debit: the most to pay;
     # credit: the least to receive.
     limit_price: float | None = Field(default=None, gt=0)
+    # Where the limit goes when limit_price is left out. "natural" falls back
+    # to the mid while a leg has no two-sided quote. None is the account's
+    # own default: the mid at Alpaca, the natural in the simulated book.
+    limit_at: Literal["mid", "natural"] | None = None
     order_type: OrderType = "limit"
     # "day" ends at the close if unfilled; "gtc" rests until filled or
     # cancelled (Alpaca: options take day or gtc). Opening orders only --

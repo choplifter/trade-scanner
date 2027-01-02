@@ -303,8 +303,11 @@ export interface SpreadTicketRequest {
   call_long_strike?: number;
   /** The legs of the newer strategies (see LEGS_STRATEGIES). */
   legs?: TicketLeg[];
-  /** Positive net price per spread; omitted = current mid. */
+  /** Positive net price per spread; omitted = where `limit_at` says. */
   limit_price?: number;
+  /** The limit of a ticket without a price of its own. Omitted = the
+   * account's default: mid at Alpaca, natural in the simulation. */
+  limit_at?: "mid" | "natural";
   /** "market" sends no price; limit_price is then ignored. Default limit. */
   order_type?: OptionOrderType;
   /** Omitted = day: Alpaca cancels it at the close. gtc rests until filled

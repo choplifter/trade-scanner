@@ -243,7 +243,7 @@ class SimOptionsService(OptionsService):
         resolved.account = SIM_ACCOUNT
         # The default limit is the natural, so a submit with no limit typed
         # fills at once -- the mid would rest until the market came to it.
-        if ticket.limit_price is None and resolved.net_natural is not None:
+        if ticket.limit_price is None and ticket.limit_at is None and resolved.net_natural is not None:
             resolved.limit_price = round(resolved.net_natural, 2)
             resolved.alpaca_limit_price = alpaca_limit(resolved.direction, resolved.limit_price)
         warnings: list[str] = []

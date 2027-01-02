@@ -345,3 +345,20 @@ def test_every_payoff_leg_carries_its_entry_for_the_per_leg_curves(service):
     prices = {(l.strike, l.side): l.price for l in spread.payoff.legs}
     mids = {(l.strike, l.side): l.mid for l in spread.legs}
     assert prices == mids and all(p is not None for p in prices.values())
+
+
+@pytest.mark.parametrize("credit", [True, False])
+def test_the_limit_goes_where_the_ticket_asks_when_it_names_no_price(service, credit):
+    """The ticket's Natural button filled the field with the natural while
+    the order went out at the mid; in the simulation Mid went out at the
+    natural."""
+    near, far = ("sell", "buy") if credit else ("buy", "sell")
+    ticket = _built(TicketLeg(kind="call", strike=105.0, side=near), TicketLeg(kind="call", strike=110.0, side=far))
+    mid = asyncio.run(service.preview(ticket.model_copy(update={"limit_at": "mid"})))
+    natural = asyncio.run(service.preview(ticket.model_copy(update={"limit_at": "natural"})))
+    assert mid.limit_price == round(mid.net_mid, 2)
+    assert natural.limit_price == round(natural.net_natural, 2) != mid.limit_price
+    assert natural.alpaca_limit_price == (-1 if credit else 1) * natural.limit_price
+    assert asyncio.run(service.preview(ticket)).limit_price == natural.limit_price  # the simulated default
+    named = ticket.model_copy(update={"limit_at": "natural", "limit_price": 0.77})
+    assert asyncio.run(service.preview(named)).limit_price == 0.77

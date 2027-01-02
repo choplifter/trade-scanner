@@ -58,6 +58,7 @@ import { formatExpiry, formatLeg, formatStrike } from "../../utils/occ";
 import { formatMoney } from "../../utils/format";
 import { GreeksLine, VolMargin } from "./PositionRisk";
 import { getSettings, updateSettings } from "../../api/settings";
+import { useSettings } from "../../hooks/useSettings";
 import { Modal } from "../common/Modal";
 import { LiveConfirmField } from "../trading/LiveConfirmField";
 import {
@@ -270,10 +271,8 @@ export function prefillLimit(mid: number, natural: number | null, mode = getSett
  * the mid while the toggle still reads Natural, and the ticket would
  * otherwise say nothing about it. */
 function CrossHint({ spread, limit }: { spread: ResolvedSpread; limit: string }) {
-  // The typed limit, not the preview's own suggestion: the preview prices
-  // the *shape* and returns the limit it would suggest, which stays at the
-  // mid however the field is edited. Comparing that would call every
-  // ticket resting, including the ones already moved to the natural.
+  // The field, not the preview's limit: while a price is being typed the
+  // preview still carries the one before it.
   const typed = Number(limit.replace(",", "."));
   if (!Number.isFinite(typed) || typed <= 0) return null;
   if (spread.net_natural == null) {
@@ -548,6 +547,7 @@ export function SpreadTicket({
   // since the legs' prices move with the clock.
   const replayAsOf = useReplaySession()?.as_of ?? null;
   const pricedLimit = limitEdited ? limit : "";
+  const limitMode = useSettings()[0].optionsLimitMode;
   // Numbers every preview asked for, so an answer that was overtaken is
   // dropped.
   const previewSeq = useRef(0);
@@ -559,6 +559,9 @@ export function SpreadTicket({
     const limitNum = Number(pricedLimit);
     if (market) ticket.order_type = "market";
     else if (limitEdited && Number.isFinite(limitNum) && limitNum > 0) ticket.limit_price = limitNum;
+    // The server sets the limit, and the field shows the one it set: what
+    // is calculated with and what is sent are then the price in the field.
+    else if (!limitEdited) ticket.limit_at = limitMode;
     return ticket;
   };
   useEffect(() => {
@@ -580,7 +583,7 @@ export function SpreadTicket({
           setRejection(null);
           setError(null);
           if (!limitEdited && res.spread.order_type !== "market") {
-            setLimit(prefillLimit(res.spread.limit_price, res.spread.net_natural).toFixed(2));
+            setLimit(res.spread.limit_price.toFixed(2));
           }
         })
         .catch((err: unknown) => {
@@ -599,7 +602,7 @@ export function SpreadTicket({
     // legsKey stands in for `legs` (rebuilt objects with equal values);
     // ctx.timeKind for the kind a calendar trades.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, expiry, strategy, legsKey, builderKey, qtyNum, qtyOk, pricedLimit, limitEdited, market, ctx.timeKind, replayAsOf]);
+  }, [symbol, expiry, strategy, legsKey, builderKey, qtyNum, qtyOk, pricedLimit, limitEdited, limitMode, market, ctx.timeKind, replayAsOf]);
   // Priced again with every refresh of the live chain, quietly: the button
   // stays usable, and an unedited limit follows the market. Not while the
   // order is being confirmed -- what is read there is what is sent.
@@ -618,7 +621,7 @@ export function SpreadTicket({
         setPreview(res);
         if (refused) setRejection(null);
         if (!limitEdited && res.spread.order_type !== "market") {
-          setLimit(prefillLimit(res.spread.limit_price, res.spread.net_natural).toFixed(2));
+          setLimit(res.spread.limit_price.toFixed(2));
         }
       })
       // A missed refresh keeps the last price; the next one tries again.
@@ -733,7 +736,9 @@ export function SpreadTicket({
     building && !(withShares && spread != null && !spread.naked) ? nakedLegs(builder, expiry) : [];
   const nakedRefused = bareLegs.length > 0 && mode !== "simulation";
   const covered = !spread?.coverage || spread.coverage.ok;
-  const canSubmit = Boolean(spread && preview?.can_submit) && covered && !nakedRefused && !exitProblem && !submitting && !pricing;
+  // Zero or not a number: no price to send, and not a wish for the mid.
+  const badLimit = !market && pricedLimit !== "" && !(Number(pricedLimit) > 0);
+  const canSubmit = Boolean(spread && preview?.can_submit) && covered && !nakedRefused && !exitProblem && !badLimit && !submitting && !pricing;
   const badge = modeBadge(mode);
 
   const toggleRisk = () => {
@@ -1108,12 +1113,9 @@ export function SpreadTicket({
         {!market && (
           <LimitModeToggle
             disabled={!spread}
-            onChange={(mode) => {
-              // Switching the mode also re-prefills, even after a manual edit:
-              // the click is the "put me at the mid / the natural" request.
-              setLimitEdited(false);
-              if (spread) setLimit(prefillLimit(spread.net_mid, spread.net_natural, mode).toFixed(2));
-            }}
+            // Even after a manual edit: the click is the "put me at the mid /
+            // the natural" request. The preview it sets off fills the field.
+            onChange={() => setLimitEdited(false)}
           />
         )}
         {market && (
@@ -1125,10 +1127,7 @@ export function SpreadTicket({
           <button
             type="button"
             className="row-action"
-            onClick={() => {
-              setLimitEdited(false);
-              if (spread) setLimit(prefillLimit(spread.net_mid, spread.net_natural).toFixed(2));
-            }}
+            onClick={() => setLimitEdited(false)}
           >
             Reset
           </button>

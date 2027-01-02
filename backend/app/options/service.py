@@ -610,7 +610,8 @@ class OptionsService:
             # fill near, and pricing the risk there keeps the ceilings honest.
             price = round(net_natural if net_natural is not None else net_mid, 2)
         else:
-            price = round(ticket.limit_price if ticket.limit_price is not None else net_mid, 2)
+            suggested = net_natural if ticket.limit_at == "natural" and net_natural is not None else net_mid
+            price = round(ticket.limit_price if ticket.limit_price is not None else suggested, 2)
         # A built position gets its ceilings from the payoff curve below;
         # the closed forms have no name to key on. Priced first so the
         # buying-power check has a collateral to work with.
