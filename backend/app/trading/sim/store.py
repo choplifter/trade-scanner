@@ -423,8 +423,10 @@ class SimStore:
 
     def _list_trades_sync(self, user_id: int) -> list[dict]:
         with self._connect() as conn:
+            # recorded_at: when the trade was really made. A replayed one
+            # closes on the day being replayed, which may be months ago.
             rows = conn.execute(
-                f"SELECT {', '.join(_TRADE_COLUMNS)} FROM sim_trades WHERE user_id = ? "
+                f"SELECT {', '.join(_TRADE_COLUMNS)}, recorded_at FROM sim_trades WHERE user_id = ? "
                 f"ORDER BY closed_at DESC, id",
                 (user_id,),
             ).fetchall()

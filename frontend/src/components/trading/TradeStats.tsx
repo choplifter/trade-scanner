@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import type { Trade } from "../../types/trading";
+import { isPackage, type JournalRow } from "../../utils/journalRows";
 import { formatMoney } from "../../utils/format";
 import { parseOcc } from "../../utils/occ";
 import { clockFromMinutes, marketMinutesToDisplay, timeZoneLabel } from "../../utils/time";
@@ -78,7 +78,7 @@ function dteBucket(expiry: string, openedDate: string): Keyed {
   return { key: "2", label: "8+ days" };
 }
 
-function aggregate(trades: Trade[], keyOf: (t: Trade) => Keyed | null, order?: string[]): Bucket[] {
+function aggregate(trades: JournalRow[], keyOf: (t: JournalRow) => Keyed | null, order?: string[]): Bucket[] {
   const buckets = new Map<string, Bucket>();
   for (const t of trades) {
     const k = keyOf(t);
@@ -97,7 +97,7 @@ function aggregate(trades: Trade[], keyOf: (t: Trade) => Keyed | null, order?: s
   return out;
 }
 
-function underlyingOf(t: Trade): string {
+function underlyingOf(t: JournalRow): string {
   return parseOcc(t.symbol)?.underlying ?? t.symbol;
 }
 
@@ -138,8 +138,8 @@ function BucketTable({ title, rows }: { title: string; rows: Bucket[] }) {
 /** Where the P&L of one underlying came from: entry time of day (ET),
  * calls vs puts, days to expiry at entry, weekday -- the questions "which
  * entry window works for me on SPY" is answered from the journal's own
- * closed trades. Client-side over the trade list already loaded. */
-export function TradeStats({ trades }: { trades: Trade[] }) {
+ * closed trades. A spread counts as one trade. Client-side over the trade list already loaded. */
+export function TradeStats({ trades }: { trades: JournalRow[] }) {
   const underlyings = useMemo(() => {
     const counts = new Map<string, number>();
     for (const t of trades) counts.set(underlyingOf(t), (counts.get(underlyingOf(t)) ?? 0) + 1);
@@ -164,9 +164,10 @@ export function TradeStats({ trades }: { trades: Trade[] }) {
       (t) => {
         const occ = parseOcc(t.symbol);
         if (!occ) return { key: "stock", label: t.side === "long" ? "Shares long" : "Shares short" };
+        if (isPackage(t) && new Set(t.spread.legs.map((l) => l.kind)).size > 1) return { key: "both", label: "Calls and puts" };
         return occ.kind === "call" ? { key: "call", label: "Calls" } : { key: "put", label: "Puts" };
       },
-      ["call", "put", "stock"],
+      ["call", "put", "both", "stock"],
     );
     const byDte = aggregate(
       selected,

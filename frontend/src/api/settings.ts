@@ -109,7 +109,12 @@ export interface AppSettings {
   /** The |delta| the chart's delta lines mark on the 30-60 day expiry. */
   deltaLines: number;
   chainLayout: ChainLayout;
+  /** The day ("2027-01-02") the Trading Journal starts on, per account;
+   * null shows everything. */
+  journalStart: JournalStart;
 }
+
+export type JournalStart = Record<"simulation" | "paper" | "live", string | null>;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   chartTheme: "classic",
@@ -136,6 +141,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fillSound: true,
   deltaLines: 0.16,
   chainLayout: "readable",
+  journalStart: { simulation: null, paper: null, live: null },
   movingAverages: DEFAULT_MOVING_AVERAGES.map((line) => ({ ...line })),
 };
 
@@ -209,6 +215,12 @@ function parseCustomColors(value: unknown): CustomColors {
   return out;
 }
 
+function parseJournalStart(value: unknown): JournalStart {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  return { simulation: day(raw.simulation), paper: day(raw.paper), live: day(raw.live) };
+}
+
 type Listener = (settings: AppSettings) => void;
 const listeners = new Set<Listener>();
 
@@ -249,6 +261,7 @@ function load(raw = getStored(STORAGE_KEY)): AppSettings {
       riskView: oneOf(parsed.riskView, ["chart", "table"] as const, DEFAULT_SETTINGS.riskView),
       fillSound: typeof parsed.fillSound === "boolean" ? parsed.fillSound : DEFAULT_SETTINGS.fillSound,
       chainLayout: oneOf(parsed.chainLayout, ["readable", "classic"] as const, DEFAULT_SETTINGS.chainLayout),
+      journalStart: parseJournalStart(parsed.journalStart),
       deltaLines: (DELTA_LINE_CHOICES as readonly number[]).includes(parsed.deltaLines as number)
         ? (parsed.deltaLines as number)
         : DEFAULT_SETTINGS.deltaLines,

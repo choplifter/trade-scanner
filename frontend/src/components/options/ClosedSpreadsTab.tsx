@@ -4,9 +4,9 @@ import { getJournalEntries, saveJournalEntry } from "../../api/http";
 import { getClosedSpreads } from "../../api/options";
 import type { TradingMode } from "../../api/tradingMode";
 import type { JournalEntry } from "../../types/journal";
-import type { ClosedSpread, ClosedSpreadsResponse } from "../../types/options";
-import { STRATEGY_LABELS } from "../../types/options";
-import { formatExpiry, formatStrike } from "../../utils/occ";
+import type { ClosedSpreadsResponse } from "../../types/options";
+import { formatExpiry } from "../../utils/occ";
+import { netLabel, strategyName, strikesLabel } from "../../utils/spreadLabels";
 import { JournalEditor } from "../trading/TradeJournalWidget";
 import { OptionsBalance } from "./OptionsBalance";
 
@@ -21,22 +21,7 @@ const money = (v: number | null | undefined, d = 0) =>
   v == null ? "—" : `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 const tone = (v: number | null | undefined) => (v == null ? undefined : v > 0 ? "delta-up" : v < 0 ? "delta-down" : undefined);
 
-export function strategyName(strategy: string): string {
-  const named = (STRATEGY_LABELS as Record<string, string>)[strategy];
-  if (named) return named;
-  return strategy.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-}
-
-/** "−773P/+771P" -- each leg's side and strike, puts before calls. */
-export function strikesLabel(spread: ClosedSpread): string {
-  return spread.legs.map((l) => `${l.side === "short" ? "−" : "+"}${formatStrike(l.strike)}${l.kind === "call" ? "C" : "P"}`).join("/");
-}
-
-/** "0.09 cr" / "1.20 db" -- the per-share net as a trader says it. */
-export function netLabel(net: number): string {
-  if (Math.abs(net) < 0.005) return "0.00";
-  return `${Math.abs(net).toFixed(2)} ${net < 0 ? "cr" : "db"}`;
-}
+export { netLabel, strategyName, strikesLabel };
 
 /** The exit as the closing trade: the opposite of what is held, so a
  * credit spread's value (-2.94 as held) was a 2.94 debit to close. */

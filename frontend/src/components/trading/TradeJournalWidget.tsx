@@ -1,6 +1,10 @@
 import { Fragment, useState } from "react";
 
-import { useJournal, type JournaledTrade } from "../../hooks/useJournal";
+import { useJournal } from "../../hooks/useJournal";
+import { useSettings } from "../../hooks/useSettings";
+import { isPackage, type JournalRow } from "../../utils/journalRows";
+import { netLabel, strategyName, strikesLabel } from "../../utils/spreadLabels";
+import { dayKey } from "../../utils/time";
 import { modeBadge } from "../../api/tradingMode";
 import { useTradingMode } from "../../hooks/useTradingMode";
 import type { ChartFocus } from "../../types/screener";
@@ -13,11 +17,12 @@ import type { JournalEntry } from "../../types/journal";
 /** Same intraday-vs-daily heuristic ScreenBacktestPanel uses for a backtest
  * pick's timeframeKey: a trade that opened and closed the same day needs an
  * intraday chart to see both arrows on, a multi-day swing is lost on one. */
-function focusFor(trade: JournaledTrade): ChartFocus {
+function focusFor(trade: JournalRow): ChartFocus {
   const entryTime = Math.floor(new Date(trade.opened_at).getTime() / 1000);
   const exitTime = Math.floor(new Date(trade.closed_at).getTime() / 1000);
   return {
-    symbol: trade.symbol,
+    // A spread has no chart of its own; its underlying shows the trade.
+    symbol: isPackage(trade) ? trade.spread.underlying : trade.symbol,
     time: entryTime,
     timeframeKey: exitTime - entryTime < 24 * 60 * 60 ? "5m" : "1D",
     trade: { exitTime, won: trade.pnl >= 0 },
@@ -160,11 +165,30 @@ export function JournalEditor({
  * account's history instead. Clicking a row also loads that trade's chart,
  * scrolled to show it with Entry/Exit arrows (see ChartFocus's `trade`
  * field, CandleChart's focusTrade prop).
+ *
+ * "Resetting" the journal is a start date and a hide per trade, never a
+ * delete: the trade record is re-read from the broker, and the rest of the
+ * app calculates with it. Both leave the list and the statistics alike.
  */
 export function TradeJournalWidget({ onSelectPick }: { onSelectPick: (focus: ChartFocus) => void }) {
-  const { rows, loading, error, saveEntry } = useJournal();
+  const { rows: all, loading, error, saveEntry, setHidden } = useJournal();
   const { mode } = useTradingMode();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [hideError, setHideError] = useState<string | null>(null);
+  const [{ journalStart }, updateSettings] = useSettings();
+  const start = journalStart[mode];
+  const setStart = (day: string | null) => updateSettings({ journalStart: { ...journalStart, [mode]: day } });
+  const since = start ? all.filter((t) => dayKey(t.madeAt) >= start) : all;
+  const counted = since.filter((t) => !t.hidden);
+  const rows = showHidden ? since : counted;
+  const hiddenCount = since.length - counted.length;
+  const today = dayKey(new Date());
+
+  const toggleHidden = (trade: JournalRow) => {
+    setHideError(null);
+    setHidden(trade.id, !trade.hidden).catch((err: unknown) => setHideError(err instanceof Error ? err.message : String(err)));
+  };
 
   const { className: badgeClass, label: badgeLabel } = modeBadge(mode);
 
@@ -181,13 +205,45 @@ export function TradeJournalWidget({ onSelectPick }: { onSelectPick: (focus: Cha
             login. Switch to Simulation Mode for a trade history that's only yours.
           </p>
         )}
-        {rows.length > 0 && <TradeStats trades={rows} />}
-        {loading && rows.length === 0 ? (
+        {all.length > 0 && (
+          <div className="journal-range">
+            <label title="The journal and its statistics start on this day. Nothing is deleted. Replayed trades count from the day you made them.">
+              From <input type="date" value={start ?? ""} max={today} onChange={(e) => setStart(e.target.value || null)} />
+            </label>
+            {start !== today && (
+              <button type="button" className="timeframe-button" onClick={() => setStart(today)} title="Show only trades from today on. Nothing is deleted.">
+                Start fresh today
+              </button>
+            )}
+            {start && (
+              <button type="button" className="timeframe-button" onClick={() => setStart(null)}>
+                Show all
+              </button>
+            )}
+            {hiddenCount > 0 && (
+              <label title="Hidden trades are left out of the statistics either way.">
+                <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> show {hiddenCount} hidden
+              </label>
+            )}
+            <span className="order-hint">
+              {counted.length} of {all.length} trades
+            </span>
+          </div>
+        )}
+        {hideError && <p className="order-rejection">{hideError}</p>}
+        {counted.length > 0 && <TradeStats trades={counted} />}
+        {loading && all.length === 0 ? (
           <div className="widget-empty">Loading…</div>
         ) : error ? (
           <div className="widget-empty">{error}</div>
         ) : rows.length === 0 ? (
-          <div className="widget-empty">No closed trades to journal yet.</div>
+          <div className="widget-empty">
+            {all.length === 0
+              ? "No closed trades to journal yet."
+              : hiddenCount > 0
+                ? "Every trade in this period is hidden."
+                : "No trade closed since the start date yet."}
+          </div>
         ) : (
           <table className="performance-table">
             <thead>
@@ -200,6 +256,7 @@ export function TradeJournalWidget({ onSelectPick }: { onSelectPick: (focus: Cha
                 <th>Rating</th>
                 <th>Tags</th>
                 <th>Note</th>
+                <th aria-label="Hide" />
               </tr>
             </thead>
             <tbody>
@@ -211,24 +268,66 @@ export function TradeJournalWidget({ onSelectPick }: { onSelectPick: (focus: Cha
                   <Fragment key={trade.id}>
                     <tr
                       aria-selected={isEditing}
+                      className={trade.hidden ? "journal-hidden" : undefined}
                       onClick={() => {
                         setEditingId(isEditing ? null : trade.id);
                         onSelectPick(focusFor(trade));
                       }}
-                      title={`Entry ${formatPrice(trade.entry_avg)} · Exit ${formatPrice(trade.exit_avg)} -- click to load the chart`}
+                      title={
+                        isPackage(trade)
+                          ? `Entry ${netLabel(trade.spread.entry_net)} · ${trade.spread.outcome} -- click for the legs and the chart`
+                          : `Entry ${formatPrice(trade.entry_avg)} · Exit ${formatPrice(trade.exit_avg)} -- click to load the chart`
+                      }
                     >
                       <td>{tradeTime(trade.closed_at)}</td>
-                      <td className="symbol-cell" title={trade.symbol}>{formatLeg(trade.symbol)}</td>
-                      <td>{trade.side}</td>
+                      {isPackage(trade) ? (
+                        <>
+                          <td className="symbol-cell">
+                            {trade.spread.underlying} {strategyName(trade.spread.strategy)} {strikesLabel(trade.spread)}
+                          </td>
+                          <td>{trade.spread.entry_net < 0 ? "credit" : "debit"}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="symbol-cell" title={trade.symbol}>{formatLeg(trade.symbol)}</td>
+                          <td>{trade.side}</td>
+                        </>
+                      )}
                       <td className={pnl.cls}>{pnl.text}</td>
                       <td className={r.cls}>{r.text}</td>
                       <td>{trade.journal?.rating ? "★".repeat(trade.journal.rating) : "—"}</td>
                       <td className="journal-tags-preview">{trade.journal?.tags.join(", ") || "—"}</td>
                       <td className="journal-note-preview">{trade.journal?.note || "—"}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="row-action"
+                          title={trade.hidden ? "Put it back into the journal and its statistics" : "Take it out of the journal and its statistics. Nothing is deleted."}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleHidden(trade);
+                          }}
+                        >
+                          {trade.hidden ? "Unhide" : "Hide"}
+                        </button>
+                      </td>
                     </tr>
                     {isEditing && (
                       <tr>
-                        <td colSpan={8}>
+                        <td colSpan={9}>
+                          {isPackage(trade) && (
+                            <ul className="spread-legs">
+                              {trade.spread.legs.map((l) => {
+                                const legPnl = signedNumber(l.pnl, 2);
+                                return (
+                                  <li key={l.trade_id}>
+                                    {l.side === "short" ? "Sold" : "Bought"} {l.qty} × {formatLeg(l.symbol)} @ {formatPrice(l.entry)} → {formatPrice(l.exit)} · {l.outcome}{" "}
+                                    · <span className={legPnl.cls}>{legPnl.text}</span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
                           <JournalEditor
                             entry={trade.journal}
                             onCancel={() => setEditingId(null)}

@@ -49,3 +49,19 @@ def test_trade_with_no_entry_is_absent_not_empty(tmp_path):
 
     entries = asyncio.run(store.list_entries(1))
     assert "QQQ:xyz:0" not in entries
+
+
+def test_hiding_a_trade_keeps_its_note_and_can_be_undone(tmp_path):
+    store = _store(tmp_path)
+    asyncio.run(store.upsert_entry(1, "SPY:abc:0", "A test order", None, []))
+    asyncio.run(store.set_hidden(1, "SPY:abc:0", True))
+    asyncio.run(store.set_hidden(1, "SPY:abc:0", True))  # twice is once
+    asyncio.run(store.set_hidden(1, "QQQ:def:0", True))
+
+    assert asyncio.run(store.list_hidden(1)) == ["QQQ:def:0", "SPY:abc:0"]
+    assert asyncio.run(store.list_hidden(2)) == []
+    assert set(asyncio.run(store.list_entries(1))) == {"SPY:abc:0"}  # no empty note for QQQ
+
+    asyncio.run(store.set_hidden(1, "SPY:abc:0", False))
+    assert asyncio.run(store.list_hidden(1)) == ["QQQ:def:0"]
+    assert asyncio.run(store.list_entries(1))["SPY:abc:0"].note == "A test order"

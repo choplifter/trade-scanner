@@ -398,6 +398,11 @@ export function saveJournalEntry(
   return postJson<{ entry: JournalEntry }>(`/trading/journal/${encodeURIComponent(tradeId)}`, body);
 }
 
+/** Take a trade or spread out of the journal, or put it back. */
+export function setJournalHidden(tradeId: string, hidden: boolean): Promise<unknown> {
+  return postJson(`/trading/journal/${encodeURIComponent(tradeId)}/hidden`, { hidden });
+}
+
 /** The account equity curve for one range. Read-only, like getAccount. */
 export function getPortfolioHistory(range: BalanceRange): Promise<PortfolioHistoryResponse> {
   return getJson<PortfolioHistoryResponse>(

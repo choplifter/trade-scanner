@@ -137,6 +137,9 @@ export interface Trade {
   entry_order_id: string;
   exit_order_ids: string[];
   fill_count: number;
+  /** Simulation only: when the trade was really made -- a replayed one
+   * closes on the replayed day. */
+  recorded_at?: string;
 }
 
 export interface TradeSummary {

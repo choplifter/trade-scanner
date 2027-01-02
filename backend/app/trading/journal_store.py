@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS trade_journal_entries (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, trade_id)
 );
+-- Trades taken out of the journal's list and statistics. Apart from the
+-- notes, so hiding leaves a note alone and an unannotated trade does not
+-- turn into an annotated one. The trade record itself is never touched.
+CREATE TABLE IF NOT EXISTS trade_journal_hidden (
+    user_id INTEGER NOT NULL,
+    trade_id TEXT NOT NULL,
+    hidden_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, trade_id)
+);
 """
 
 
@@ -82,6 +91,31 @@ class JournalStore:
 
     async def list_entries(self, user_id: int) -> dict[str, JournalEntry]:
         return await asyncio.to_thread(self._list_entries_sync, user_id)
+
+    def _list_hidden_sync(self, user_id: int) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT trade_id FROM trade_journal_hidden WHERE user_id = ? ORDER BY trade_id", (user_id,)
+            ).fetchall()
+        return [row["trade_id"] for row in rows]
+
+    async def list_hidden(self, user_id: int) -> list[str]:
+        return await asyncio.to_thread(self._list_hidden_sync, user_id)
+
+    def _set_hidden_sync(self, user_id: int, trade_id: str, hidden: bool, now: str) -> None:
+        with self._connect() as conn:
+            if hidden:
+                conn.execute(
+                    "INSERT OR IGNORE INTO trade_journal_hidden (user_id, trade_id, hidden_at) VALUES (?, ?, ?)",
+                    (user_id, trade_id, now),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM trade_journal_hidden WHERE user_id = ? AND trade_id = ?", (user_id, trade_id)
+                )
+
+    async def set_hidden(self, user_id: int, trade_id: str, hidden: bool) -> None:
+        await asyncio.to_thread(self._set_hidden_sync, user_id, trade_id, hidden, datetime.now(UTC).isoformat())
 
     def _upsert_entry_sync(
         self, user_id: int, trade_id: str, note: str, rating: int | None, tags: list[str], now: str

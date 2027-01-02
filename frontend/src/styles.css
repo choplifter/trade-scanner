@@ -370,6 +370,29 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+.journal-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.journal-range input[type="date"] {
+  padding: 2px 5px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.journal-hidden > td {
+  opacity: 0.5;
+}
+
 .performance-table td.journal-note-preview,
 .performance-table td.journal-tags-preview {
   text-align: left;

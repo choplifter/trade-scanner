@@ -228,7 +228,10 @@ async def get_journal(request: Request, user: dict = Depends(get_current_user)) 
     """
     store = request.app.state.journal_store
     entries = await store.list_entries(user["id"])
-    return {"entries": {trade_id: entry.to_dict() for trade_id, entry in entries.items()}}
+    return {
+        "entries": {trade_id: entry.to_dict() for trade_id, entry in entries.items()},
+        "hidden": await store.list_hidden(user["id"]),
+    }
 
 
 class JournalEntryRequest(BaseModel):
@@ -248,6 +251,20 @@ async def save_journal_entry(
     store = request.app.state.journal_store
     entry = await store.upsert_entry(user["id"], trade_id, body.note, body.rating, tags)
     return {"entry": entry.to_dict()}
+
+
+class JournalHiddenRequest(BaseModel):
+    hidden: bool
+
+
+@router.post("/journal/{trade_id}/hidden")
+async def set_journal_hidden(
+    trade_id: str, body: JournalHiddenRequest, request: Request, user: dict = Depends(get_current_user)
+) -> dict:
+    """Take a trade out of this user's journal, or put it back. Only the
+    journal's view: the trade record and any note on it stay."""
+    await request.app.state.journal_store.set_hidden(user["id"], trade_id, body.hidden)
+    return {"trade_id": trade_id, "hidden": body.hidden}
 
 
 @router.get("/portfolio-history")

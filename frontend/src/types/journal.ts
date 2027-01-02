@@ -14,4 +14,6 @@ export interface JournalEntry {
  * simply absent from the map. */
 export interface JournalResponse {
   entries: Record<string, JournalEntry>;
+  /** Trades and spreads taken out of the journal's list and statistics. */
+  hidden: string[];
 }
