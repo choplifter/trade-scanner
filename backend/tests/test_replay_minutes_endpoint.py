@@ -61,7 +61,7 @@ def test_a_chart_asks_for_its_bar_size(tmp_path, monkeypatch):
 
 def test_the_step_size_is_the_sessions(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
-    assert client.patch("/api/replay/step-size", json={"minutes": 2}).status_code == 422
+    assert client.patch("/api/replay/step-size", json={"minutes": 4}).status_code == 422
     assert client.patch("/api/replay/step-size", json={"minutes": 1}).json()["session"]["step_minutes"] == 1
     monkeypatch.setattr(replay, "_after_move", lambda *_args: asyncio.sleep(0))
     session = client.post("/api/replay/step", json={"direction": "backward"}).json()["session"]

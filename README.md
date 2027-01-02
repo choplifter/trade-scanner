@@ -1985,11 +1985,11 @@ day, which is how you rehearse a strategy at the weekend.
   and clipped to the clock like everything else. The option chain already
   worked this way (the replay option engine fetches an underlying's own
   bars when the session lacks it).
-- **1m and 3m candles, and the step size.** Charts of 5 minutes and longer
-  are built from 5-minute bars, 1m and 3m ones from 1-minute bars of the
+- **1m, 2m and 3m candles, and the step size.** Charts of 5 minutes and longer
+  are built from 5-minute bars, shorter ones from 1-minute bars of the
   replayed day and the two before it (`ReplayEngine.ensure_minutes`, fetched
   for the symbols looked at or traded, not for the whole session). The
-  select beside *Step* sets how far a step or a tick moves the clock: 1, 3
+  select beside *Step* sets how far a step or a tick moves the clock: 1, 2, 3
   or 5 minutes. Inside a 5-minute candle the longer charts show it forming,
   and orders fill at the minute's price. The ranked lists stay on finished
   5-minute candles.

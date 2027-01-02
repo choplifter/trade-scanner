@@ -55,7 +55,7 @@ def test_no_engine_resident_steps_unclamped():
 
 def test_a_step_lands_on_the_grid_of_its_size():
     at = lambda m: datetime(2026, 8, 15, 14, m, tzinfo=timezone.utc)  # noqa: E731
-    assert [moved(at(0), m) for m in (1, 3, 5)] == [at(1), at(3), at(5)]
+    assert [moved(at(0), m) for m in (1, 2, 3, 5)] == [at(1), at(2), at(3), at(5)]
     # Left inside a candle by smaller steps: on to where the candle ends.
     assert moved(at(3), 5) == at(5) and moved(at(3), 5, -1) == at(0)
     assert moved(at(5), 3) == at(6) and moved(at(5), 3, -1) == at(3)

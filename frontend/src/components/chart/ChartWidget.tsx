@@ -405,7 +405,7 @@ export function ChartWidget({
     }
   }
   // While the logged-in user has a replay session, the chart switches its
-  // bars (1m/3m from 1-minute bars, everything longer from 5-minute ones,
+  // bars (1m/2m/3m from 1-minute bars, everything longer from 5-minute ones,
   // both through aggregateBars below) to the clipped-to-as_of replay source instead of live data -- see routers/replay.py's
   // /bars/{symbol} (ReplayEngine.bars_up_to). Any symbol, not just the
   // session's own: the backend fetches a symbol outside the session on

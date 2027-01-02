@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 # How far one tick may move the clock, in minutes; the session holds the
 # user's choice.
-STEP_MINUTES = (1, 3, 5)
+STEP_MINUTES = (1, 2, 3, 5)
 
 
 def moved(as_of: datetime, minutes: int, direction: int = 1) -> datetime:

@@ -31,7 +31,7 @@ const VIEWS = [
 ] as const;
 
 const SPEED_CHOICES = [1, 2, 5, 10, 20];
-const STEP_CHOICES = [1, 3, 5];
+const STEP_CHOICES = [1, 2, 3, 5];
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
