@@ -46,6 +46,7 @@ from app.scanners.noise_area_study import run_noise_area_study
 from app.scanners.opening_range_study import run_opening_range_study
 from app.scanners.strategy_backtest import run_strategy_backtest
 from app.scanners.structure_study import MIN_SIGNALS, TIMEFRAMES, run_structure_study
+from app.scanners.retest_study import run_retest_study
 from app.scanners.stocks_in_play_study import run_stocks_in_play_study
 from app.scanners.strategy_slices import by_exit_reason, by_session_part, by_vix_band
 from app.strategies.loader import inventory, load_strategies
@@ -1632,6 +1633,98 @@ def run_opening_range_callback(_n_clicks, lookback_days, cost_bps, confirm, forc
     return html.P(summary, style={"margin": "4px 0"}), [_opening_range_row(r) for r in result["rows"]]
 
 
+_RETEST_COLUMNS = [
+    {"name": "Symbol", "id": "symbol"},
+    {"name": "Level", "id": "level"},
+    {"name": "Entry", "id": "entry"},
+    {"name": "Breakouts", "id": "breakouts"},
+    {"name": "Trades", "id": "trades"},
+    {"name": "Win rate", "id": "won_text"},
+    {"name": "Avg R before costs", "id": "gross_text"},
+    {"name": "Avg R", "id": "avg_text"},
+    {"name": "t", "id": "t_text"},
+    {"name": "R per breakout", "id": "per_text"},
+    {"name": "Against direct", "id": "gain_text"},
+    {"name": "t", "id": "gain_t_text"},
+    {"name": "First / second half", "id": "halves_text"},
+    {"name": "Direct, where this had no trade", "id": "missed_text"},
+]
+
+
+def _retest_row(row: dict) -> dict:
+    def t(value):
+        return "—" if value is None else f"{value:+.1f}"
+
+    return {
+        **{key: row[key] for key in ("symbol", "level", "entry", "breakouts", "trades")},
+        "won_text": _format_share(None if row["won"] is None else row["won"] * 100),
+        "gross_text": _format_r(row["gross_r"]),
+        "avg_text": _format_r(row["avg_r"]),
+        "t_text": t(row["t"]),
+        "per_text": _format_r(row["per_breakout"]),
+        "gain_text": _format_r(row["gain"]),
+        "gain_n": row["gain"] or 0,
+        "gain_t_text": t(row["gain_t"]),
+        "halves_text": " / ".join(_format_r(h) for h in row["gain_halves"]),
+        "missed_text": _format_r(row["missed_direct"]),
+    }
+
+
+def _retest_section():
+    return html.Div(
+        [
+            html.H3("Retest or Direct Entry: SPY and QQQ"),
+            html.P(
+                "A 5-minute candle closes beyond the range of the first 15 minutes or of the premarket, 9:45 to 11:30 "
+                "ET. Direct: in at the next minute's open. Retest: within an hour price comes back to the level and a "
+                "1, 3 or 5-minute candle closes beyond it again. Limit: an order waiting at the level. The stop is "
+                "the same for all, half the opening range behind the level; \"tight\" puts it just behind the retest's "
+                "low or high. Exit at 2R or 15 minutes before the bell. \"R per breakout\" counts a breakout without a "
+                "retest as zero; it and the comparison with the direct entry decide, not the win rate. An edge needs "
+                "t of about 3 and both halves agreeing.",
+                className="benchmark-disclaimer",
+            ),
+            html.Div(
+                [
+                    _labeled_input("Lookback days", "backtest-retest-lookback", 1100, min=30, step=1),
+                    _labeled_input("Cost bps per side", "backtest-retest-cost", 1, min=0, step="any"),
+                    html.Button("Run Retest Comparison", id="backtest-retest-run", n_clicks=0),
+                ],
+                style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "marginBottom": "10px", "flexWrap": "wrap"},
+            ),
+            dcc.Loading(html.Div(id="backtest-retest-output"), type="circle"),
+            dash_table.DataTable(
+                id="backtest-retest-table",
+                columns=_RETEST_COLUMNS,
+                data=[],
+                style_data_conditional=_delta_conditional("gain_text", "gain_n"),
+                **_TABLE_STYLE,
+            ),
+        ]
+    )
+
+
+@callback(
+    Output("backtest-retest-output", "children"),
+    Output("backtest-retest-table", "data"),
+    Input("backtest-retest-run", "n_clicks"),
+    State("backtest-retest-lookback", "value"),
+    State("backtest-retest-cost", "value"),
+    prevent_initial_call=True,
+)
+def run_retest_callback(_n_clicks, lookback_days, cost_bps):
+    clients = backend_state.alpaca_clients
+    if clients is None:
+        return html.P(_NOT_READY, className="benchmark-disclaimer"), []
+    try:
+        result = run_retest_study(clients, int(lookback_days or 1100), float(cost_bps or 0))
+    except Exception:
+        logger.exception("Retest study failed")
+        return html.P("Study failed -- check backend logs.", className="benchmark-disclaimer"), []
+    summary = f"{result['sessions']} sessions, {result['first']} to {result['last']}."
+    return html.P(summary, style={"margin": "4px 0"}), [_retest_row(r) for r in result["rows"]]
+
+
 _NOISE_AREA_COLUMNS = [
     {"name": "Symbol", "id": "symbol"},
     {"name": "", "id": "group"},
@@ -1851,7 +1944,7 @@ def layout(**_kwargs):
             ),
             html.Div(
                 [
-                    html.Div([_strategy_section(), _opening_range_section(), _noise_area_section(), _in_play_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
+                    html.Div([_strategy_section(), _opening_range_section(), _retest_section(), _noise_area_section(), _in_play_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
                     _symbol_panel(),
                 ],
                 className="backtest-layout",
