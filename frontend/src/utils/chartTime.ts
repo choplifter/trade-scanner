@@ -14,10 +14,11 @@ import { displayTimeZone } from "../api/settings";
  * change in the dialog shows on the next redraw; CandleChart re-applies
  * the formatters on that change to force one.
  */
-type Kind = "time" | "day" | "month" | "year" | "crosshair";
+type Kind = "time" | "weekday" | "day" | "month" | "year" | "crosshair";
 
 const OPTIONS: Record<Kind, Intl.DateTimeFormatOptions> = {
   time: { hour: "2-digit", minute: "2-digit", hour12: false },
+  weekday: { weekday: "short" },
   day: { day: "2-digit", month: "short" },
   month: { month: "short", year: "numeric" },
   year: { year: "numeric" },
@@ -37,6 +38,11 @@ function fmt(kind: Kind): Intl.DateTimeFormat {
   return f;
 }
 
+/** "Di 10. Nov." */
+function named(date: Date, kind: Kind): string {
+  return `${fmt("weekday").format(date)} ${fmt(kind).format(date)}`;
+}
+
 /** Axis tick labels, at whatever granularity the time scale asks for. */
 export function tickMarkFormatter(time: Time, tickMarkType: TickMarkType): string {
   const date = new Date((time as number) * 1000);
@@ -46,7 +52,7 @@ export function tickMarkFormatter(time: Time, tickMarkType: TickMarkType): strin
     case TickMarkType.Month:
       return fmt("month").format(date);
     case TickMarkType.DayOfMonth:
-      return fmt("day").format(date);
+      return named(date, "day");
     default:
       return fmt("time").format(date);
   }
@@ -55,11 +61,30 @@ export function tickMarkFormatter(time: Time, tickMarkType: TickMarkType): strin
 /** The crosshair's time label: date and time, since the crosshair is read
  * against a single point rather than a whole axis. */
 export function crosshairTimeFormatter(time: Time): string {
-  return fmt("crosshair").format(new Date((time as number) * 1000));
+  return named(new Date((time as number) * 1000), "crosshair");
 }
 
 /** A date-only crosshair, for series sampled once per session -- showing
  * "00:00" against a daily close says nothing and reads like a real time. */
 export function crosshairDateFormatter(time: Time): string {
-  return fmt("day").format(new Date((time as number) * 1000));
+  return named(new Date((time as number) * 1000), "day");
+}
+
+/** The two formatters of one chart, as new functions each time: the library
+ * relabels only when an option changed. Without `weekdays` for candles of a
+ * week or a month, which are not any one day. */
+export function axisFormatters(weekdays: boolean): {
+  tickMarkFormatter: (time: Time, type: TickMarkType) => string;
+  timeFormatter: (time: Time) => string;
+} {
+  if (weekdays)
+    return {
+      tickMarkFormatter: (time, type) => tickMarkFormatter(time, type),
+      timeFormatter: (time) => crosshairTimeFormatter(time),
+    };
+  const day = (time: Time) => fmt("day").format(new Date((time as number) * 1000));
+  return {
+    tickMarkFormatter: (time, type) => (type === TickMarkType.DayOfMonth ? day(time) : tickMarkFormatter(time, type)),
+    timeFormatter: (time) => fmt("crosshair").format(new Date((time as number) * 1000)),
+  };
 }

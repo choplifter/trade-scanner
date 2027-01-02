@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   CandlestickSeries,
   createChart,
@@ -27,7 +27,7 @@ import { getPalette } from "../../api/settings";
 import { useSettings } from "../../hooks/useSettings";
 import type { ChartPalette } from "../../api/chartTheme";
 import type { Bar, IndicatorResult, IndicatorStyle } from "../../types/alpaca";
-import { crosshairTimeFormatter, tickMarkFormatter } from "../../utils/chartTime";
+import { axisFormatters } from "../../utils/chartTime";
 import { SESSION_FILLS, etMinutes, sessionBandData, sessionBandOptions, sessionKind } from "./sessionBands";
 import { logicalToTime, type Drawing, type DrawingPoint, type DrawTool, type NewDrawing } from "../../utils/chartDrawings";
 import { DrawingsPrimitive } from "./drawingsPrimitive";
@@ -184,6 +184,8 @@ interface CandleChartProps {
   /** The scheduled releases around the chart's moment: a line of text at
    * the top, and those ahead drawn at their time. */
   releases?: ReleaseSlot[];
+  /** Name the weekday on the time axis: off for weekly and monthly candles. */
+  weekdays?: boolean;
   /** A time ahead has its place on these candles (intraday). */
   releasesPlaceable?: boolean;
   /** Also draw those already out: this chart has no release markers. */
@@ -700,6 +702,7 @@ export function CandleChart({
   news = [],
   onNewsClick,
   onReleaseClick,
+  weekdays = true,
   shadeSessions = false,
   drawings = NO_DRAWINGS,
   drawTool = null,
@@ -781,6 +784,11 @@ export function CandleChart({
   // change matters here: the formatters read the zone themselves.
   const [appSettings] = useSettings();
   const timeZone = appSettings.timeZone;
+  // New functions when the zone changes, so that the axis is relabelled.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const axis = useMemo(() => axisFormatters(weekdays), [weekdays, timeZone]);
+  const axisRef = useRef(axis);
+  axisRef.current = axis;
   const barsRef = useRef<Bar[]>(bars);
   const positionLinesRef = useRef<IPriceLine[]>([]);
   const orderLinesRef = useRef<IPriceLine[]>([]);
@@ -1027,7 +1035,7 @@ export function CandleChart({
         timeVisible: true,
         secondsVisible: false,
         minBarSpacing: 3,
-        tickMarkFormatter,
+        tickMarkFormatter: axisRef.current.tickMarkFormatter,
         // Off: the library's own default here unconditionally snaps the
         // view to the newest bar on every live tick, wherever the viewer
         // currently is -- fighting both a focused pick/trade (whose whole
@@ -1038,7 +1046,7 @@ export function CandleChart({
         // own that decision.
         shiftVisibleRangeOnNewBar: false,
       },
-      localization: { timeFormatter: crosshairTimeFormatter, locale: localeRef.current },
+      localization: { timeFormatter: axisRef.current.timeFormatter, locale: localeRef.current },
       autoSize: true,
     });
 
@@ -2494,11 +2502,8 @@ export function CandleChart({
     chart.applyOptions({
       layout: { textColor },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-      // Fresh function references: the formatters read the zone on every
-      // call, but the library only relabels when an option actually
-      // changed, and a same-reference function does not count.
-      localization: { locale, timeFormatter: crosshairTimeFormatter.bind(null) },
-      timeScale: { tickMarkFormatter: tickMarkFormatter.bind(null) },
+      localization: { locale, timeFormatter: axis.timeFormatter },
+      timeScale: { tickMarkFormatter: axis.tickMarkFormatter },
     });
     const priceSeries = priceSeriesRef.current;
     if (priceSeries) {
@@ -2512,7 +2517,7 @@ export function CandleChart({
     // read positionTargetColor()/positionStopColor() on their next run,
     // and a re-render of the parent (the settings hook) triggers one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [palette, hollowCandles, dark, locale, chartType, timeZone]);
+  }, [palette, hollowCandles, dark, locale, chartType, axis]);
 
   useEffect(() => {
     void 0;
@@ -2533,11 +2538,8 @@ export function CandleChart({
     chart.applyOptions({
       layout: { textColor },
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-      // Fresh function references: the formatters read the zone on every
-      // call, but the library only relabels when an option actually
-      // changed, and a same-reference function does not count.
-      localization: { locale, timeFormatter: crosshairTimeFormatter.bind(null) },
-      timeScale: { tickMarkFormatter: tickMarkFormatter.bind(null) },
+      localization: { locale, timeFormatter: axis.timeFormatter },
+      timeScale: { tickMarkFormatter: axis.tickMarkFormatter },
     });
     const priceSeries = priceSeriesRef.current;
     if (priceSeries) {
@@ -2551,7 +2553,7 @@ export function CandleChart({
     // read positionTargetColor()/positionStopColor() on their next run,
     // and a re-render of the parent (the settings hook) triggers one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [palette, hollowCandles, dark, locale, chartType, timeZone]);
+  }, [palette, hollowCandles, dark, locale, chartType, axis]);
 
   useEffect(() => {
     void 0;

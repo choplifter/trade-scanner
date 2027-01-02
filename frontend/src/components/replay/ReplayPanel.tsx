@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatDateTime } from "../../utils/time";
+import { formatDayDateTime } from "../../utils/time";
 
 import {
   getReplayStateOrNull,
@@ -301,7 +301,7 @@ export function ReplayPanel({ selectedSymbol, onSelectSymbol }: ReplayPanelProps
               />
             )}
             <span className="replay-as-of">
-              {currentAsOf ? formatDateTime(currentAsOf) : "—"}
+              {currentAsOf ? formatDayDateTime(currentAsOf) : "—"}
             </span>
             <button
               type="button"

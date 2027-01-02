@@ -63,6 +63,12 @@ export function formatDateTime(value: string | number | Date): string {
   return formatter("dateTime", displayTimeZone()).format(toDate(value)).replace(",", "");
 }
 
+/** "Di 08 Sep 15:49" -- the day named as the browser's language has it, like
+ * the month beside it. */
+export function formatDayDateTime(value: string | number | Date): string {
+  return `${formatter("weekday", displayTimeZone()).format(toDate(value))} ${formatDateTime(value)}`;
+}
+
 /** "08.09. 15:49" (or the locale's numeric equivalent) */
 export function formatDateTimeNumeric(value: string | number | Date): string {
   return formatter("dateTimeNumeric", displayTimeZone()).format(toDate(value)).replace(",", "");

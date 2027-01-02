@@ -1375,6 +1375,7 @@ export function ChartWidget({
             // Session tinting only where a bar sits inside one session --
             // a 4h candle at 08:00 spans the open, on daily and coarser charts
             // the distinction does not exist.
+            weekdays={option.key !== "1W" && option.key !== "1M"}
             shadeSessions={(option.kind === "intraday" || (extendedCandles && option.key === "1h")) && appSettings.sessionShading}
             palette={palette}
             hollowCandles={hollow}
