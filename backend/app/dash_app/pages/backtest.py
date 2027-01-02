@@ -23,6 +23,7 @@ against past dates), momentum backtest/sweep are long-side only.
 
 import asyncio
 import logging
+import statistics
 import urllib.parse
 from datetime import date, datetime, timezone
 
@@ -45,6 +46,7 @@ from app.scanners.noise_area_study import run_noise_area_study
 from app.scanners.opening_range_study import run_opening_range_study
 from app.scanners.strategy_backtest import run_strategy_backtest
 from app.scanners.structure_study import MIN_SIGNALS, TIMEFRAMES, run_structure_study
+from app.scanners.stocks_in_play_study import run_stocks_in_play_study
 from app.scanners.strategy_slices import by_exit_reason, by_session_part, by_vix_band
 from app.strategies.loader import inventory, load_strategies
 
@@ -1725,6 +1727,109 @@ def run_noise_area_callback(_n_clicks, lookback_days, cost_bps, force_refresh):
     return html.P(summary, style={"margin": "4px 0"}), [_noise_area_row(r) for r in result["rows"]]
 
 
+_IN_PLAY_COLUMNS = [
+    {"name": "", "id": "group"},
+    {"name": "Trades", "id": "trades"},
+    {"name": "Win rate", "id": "won_text"},
+    {"name": "Stopped", "id": "stopped_text"},
+    {"name": "Avg R", "id": "avg_text"},
+    {"name": "t (days)", "id": "t_text"},
+    {"name": "Per year", "id": "yearly_text"},
+    {"name": "Sharpe", "id": "sharpe_text"},
+    {"name": "Max drawdown", "id": "drawdown_text"},
+    {"name": "Stop distance", "id": "risk_text"},
+]
+
+
+def _in_play_row(row: dict) -> dict:
+    def shown(key, text):
+        value = row.get(key)
+        return "—" if value is None else text.format(value)
+
+    return {
+        "group": row["label"],
+        "trades": row["trades"],
+        "won_text": shown("won", "{:.1%}"),
+        "stopped_text": shown("stopped", "{:.0%}"),
+        "avg_text": _format_r(row.get("avg_r")),
+        "avg_r": row.get("avg_r") or 0,
+        "t_text": shown("t", "{:+.1f}"),
+        "yearly_text": shown("yearly", "{:+.1%}"),
+        "sharpe_text": shown("sharpe", "{:.2f}"),
+        "drawdown_text": shown("drawdown", "{:.1%}"),
+        "risk_text": shown("risk_pct", "{:.2f}%"),
+    }
+
+
+def _half_spread_text(values: list[float]) -> str:
+    """The cost to compare the table's against."""
+    if not values:
+        return ""
+    low, middle, high = statistics.quantiles(values, n=4) if len(values) > 1 else values * 3
+    return (
+        f"Half the spread at the entry, from {len(values)} of the trades: {middle:.1f} bp in the middle, "
+        f"{low:.1f} to {high:.1f} bp for half of them, {statistics.fmean(values):.1f} bp on average."
+    )
+
+
+def _in_play_section():
+    return html.Div(
+        [
+            html.H3("Stocks in Play: opening range breakout"),
+            html.P(
+                "The rules of Zarattini, Barbon and Aziz, \"A Profitable Day Trading Strategy For The U.S. Equity "
+                "Market\" (2024, sample 2016-2023): the 20 stocks with the most volume in the first five minutes "
+                "against their usual, entered on the break of that candle in its direction, stop at 10 % of the ATR, "
+                "out at the bell. Delisted stocks are included. Compare with the random stocks: they show what the "
+                "selection adds. The stop is close, so the result hangs on the cost per side: hold the table against the "
+                "spread measured at the entries. Three years fetch for about 15 minutes the first time and take 600 MB "
+                "on disk; an interrupted run goes on where it stopped.",
+                className="benchmark-disclaimer",
+            ),
+            html.Div(
+                [
+                    _labeled_input("Lookback days", "backtest-in-play-lookback", 1100, min=90, step=1),
+                    _labeled_input("Cost bps per side", "backtest-in-play-cost", 2, min=0, step="any"),
+                    html.Button("Run Stocks in Play", id="backtest-in-play-run", n_clicks=0),
+                ],
+                style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "marginBottom": "10px", "flexWrap": "wrap"},
+            ),
+            dcc.Loading(html.Div(id="backtest-in-play-output"), type="circle"),
+            dash_table.DataTable(
+                id="backtest-in-play-table",
+                columns=_IN_PLAY_COLUMNS,
+                data=[],
+                style_data_conditional=_delta_conditional("avg_text", "avg_r"),
+                **_TABLE_STYLE,
+            ),
+        ]
+    )
+
+
+@callback(
+    Output("backtest-in-play-output", "children"),
+    Output("backtest-in-play-table", "data"),
+    Input("backtest-in-play-run", "n_clicks"),
+    State("backtest-in-play-lookback", "value"),
+    State("backtest-in-play-cost", "value"),
+    prevent_initial_call=True,
+)
+def run_in_play_callback(_n_clicks, lookback_days, cost_bps):
+    clients = backend_state.alpaca_clients
+    if clients is None:
+        return html.P(_NOT_READY, className="benchmark-disclaimer"), []
+    try:
+        result = run_stocks_in_play_study(clients, int(lookback_days or 1100), float(cost_bps or 0))
+    except Exception:
+        logger.exception("Stocks in play study failed")
+        return html.P("Study failed -- check backend logs.", className="benchmark-disclaimer"), []
+    summary = (
+        f"{result['sessions']} sessions, {result['first']} to {result['last']}; "
+        f"{result['eligible']:.0f} eligible stocks on an average day. {_half_spread_text(result['half_spreads'])}"
+    )
+    return html.P(summary, style={"margin": "4px 0"}), [_in_play_row(r) for r in result["rows"]]
+
+
 async def _vix_closes() -> dict[date, float]:
     async with httpx.AsyncClient(timeout=20.0) as client:
         return await cboe_daily_closes(client, "_VIX")
@@ -1746,7 +1851,7 @@ def layout(**_kwargs):
             ),
             html.Div(
                 [
-                    html.Div([_strategy_section(), _opening_range_section(), _noise_area_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
+                    html.Div([_strategy_section(), _opening_range_section(), _noise_area_section(), _in_play_section(), _structure_section(), _daily_section(), _momentum_section(), _sweep_section()], className="backtest-main"),
                     _symbol_panel(),
                 ],
                 className="backtest-layout",
