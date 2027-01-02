@@ -2,9 +2,9 @@ import { Fragment, useState } from "react";
 
 import { useJournal } from "../../hooks/useJournal";
 import { useSettings } from "../../hooks/useSettings";
-import { isPackage, type JournalRow } from "../../utils/journalRows";
+import { isPackage, replayMark, type JournalRow } from "../../utils/journalRows";
 import { netLabel, strategyName, strikesLabel } from "../../utils/spreadLabels";
-import { dayKey } from "../../utils/time";
+import { dayKey, formatDayMonth } from "../../utils/time";
 import { modeBadge } from "../../api/tradingMode";
 import { useTradingMode } from "../../hooks/useTradingMode";
 import type { ChartFocus } from "../../types/screener";
@@ -13,6 +13,18 @@ import { signedNumber, tradeTime } from "./TradingWidget";
 import { TradeStats } from "./TradeStats";
 import { formatLeg } from "../../utils/occ";
 import type { JournalEntry } from "../../types/journal";
+
+/** Beside the close, which for a replayed trade is the replayed clock. */
+function ReplayBadge({ trade }: { trade: JournalRow }) {
+  const mark = replayMark(trade);
+  if (!mark) return null;
+  const made = formatDayMonth(mark.madeAt);
+  return (
+    <span className="journal-replay" title={`History replay of ${formatDayMonth(mark.replayed)}, traded on ${made} -- the start date goes by the day you traded`}>
+      Replay · {made}
+    </span>
+  );
+}
 
 /** Same intraday-vs-daily heuristic ScreenBacktestPanel uses for a backtest
  * pick's timeframeKey: a trade that opened and closed the same day needs an
@@ -279,7 +291,10 @@ export function TradeJournalWidget({ onSelectPick }: { onSelectPick: (focus: Cha
                           : `Entry ${formatPrice(trade.entry_avg)} · Exit ${formatPrice(trade.exit_avg)} -- click to load the chart`
                       }
                     >
-                      <td>{tradeTime(trade.closed_at)}</td>
+                      <td>
+                        {tradeTime(trade.closed_at)}
+                        <ReplayBadge trade={trade} />
+                      </td>
                       {isPackage(trade) ? (
                         <>
                           <td className="symbol-cell">

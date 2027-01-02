@@ -18,6 +18,18 @@ export function isPackage(row: JournalRow): row is JournalRow & { spread: Closed
   return row.spread !== null && row.spread.legs.length > 1;
 }
 
+/** What marks a row as made in a history replay, null for any other:
+ * the day it replayed and the day it was really made. */
+export function replayMark(row: JournalRow): { replayed: string; madeAt: string } | null {
+  return row.replay_as_of ? { replayed: row.replay_as_of, madeAt: row.madeAt } : null;
+}
+
+/** Equal for two loads that hold the same trades, so a poll that found
+ * nothing new changes nothing on screen. */
+export function tradesSignature(trades: readonly Trade[]): string {
+  return trades.map((t) => `${t.id}|${t.closed_at}|${t.pnl}`).join(";");
+}
+
 /** Trades with the legs of a spread folded into one row, newest close
  * first. An option's row is keyed by its spread id, the key the Options
  * widget's Closed tab writes its notes under, so both show the same note;

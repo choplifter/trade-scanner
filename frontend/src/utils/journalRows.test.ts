@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { JournalEntry } from "../types/journal";
 import type { ClosedSpread } from "../types/options";
 import type { Trade } from "../types/trading";
-import { isPackage, journalRows } from "./journalRows";
+import { isPackage, journalRows, replayMark, tradesSignature } from "./journalRows";
 
 const trade = (id: string, symbol: string, closed: string, extra: Partial<Trade> = {}) =>
   ({ id, symbol, side: "long", opened_at: "2026-12-01T15:00:00Z", closed_at: closed, pnl: 10, r_multiple: 1, ...extra }) as Trade;
@@ -42,5 +42,17 @@ describe("journalRows", () => {
   it("dates a replayed trade by when it was made, not the replayed day", () => {
     const replayed = trade("r", "QQQ", "2026-07-02T15:00:00Z", { recorded_at: "2027-01-02T10:00:00Z" });
     expect(journalRows([replayed], [], {}, new Set())[0].madeAt).toBe("2027-01-02T10:00:00Z");
+  });
+  it("marks a replayed trade, a spread of them too, and no other", () => {
+    const at = { replay_as_of: "2026-05-05T14:30:00Z", recorded_at: "2027-01-02T10:00:00Z" };
+    const legs = [trade("a", P1, "2026-05-05T15:00:00Z", at), trade("b", P2, "2026-05-05T15:00:00Z", at)];
+    const mark = { replayed: at.replay_as_of, madeAt: at.recorded_at };
+    expect(replayMark(journalRows(legs, [pair], {}, new Set())[0])).toEqual(mark);
+    expect(replayMark(journalRows([trades[2]], [], {}, new Set())[0])).toBeNull();
+  });
+  it("tells a load with a new or corrected trade from the same one again", () => {
+    expect(tradesSignature([...trades])).toBe(tradesSignature(trades));
+    expect(tradesSignature(trades.slice(1))).not.toBe(tradesSignature(trades));
+    expect(tradesSignature([{ ...trades[0], pnl: 11 }, ...trades.slice(1)])).not.toBe(tradesSignature(trades));
   });
 });

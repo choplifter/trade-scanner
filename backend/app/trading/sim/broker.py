@@ -187,7 +187,10 @@ class SimBroker:
         self._store = store
         self._user_id = user_id
 
-    async def submit(self, resolved: ResolvedOrder, *, reference_price: float | None) -> dict:
+    async def submit(
+        self, resolved: ResolvedOrder, *, reference_price: float | None, as_of: datetime | None = None
+    ) -> dict:
+        """`as_of` is the replayed moment the order is placed at, None when live."""
         now = datetime.now(UTC)
         order_id = str(uuid.uuid4())
         fills_now = resolved.order_type == "market" or _is_marketable(resolved, reference_price)
@@ -212,6 +215,7 @@ class SimBroker:
             "submitted_at": now.isoformat(),
             "filled_at": None,
             "canceled_at": None,
+            "as_of": as_of.isoformat() if as_of is not None else None,
         }
         await self._store.insert_order(self._user_id, entry_row)
 

@@ -5,7 +5,7 @@ import { getClosedSpreads } from "../api/options";
 import type { JournalEntry } from "../types/journal";
 import type { ClosedSpread } from "../types/options";
 import type { Trade } from "../types/trading";
-import { journalRows, type JournalRow } from "../utils/journalRows";
+import { journalRows, tradesSignature, type JournalRow } from "../utils/journalRows";
 import { useTradingMode } from "./useTradingMode";
 
 interface JournalState {
@@ -15,6 +15,9 @@ interface JournalState {
   saveEntry: (tradeId: string, body: { note: string; rating: number | null; tags: string[] }) => Promise<void>;
   setHidden: (tradeId: string, hidden: boolean) => Promise<void>;
 }
+
+/** How often to look for a newly closed trade; the Trades tab's cadence. */
+const POLL_MS = 15_000;
 
 /** Closed trades, a spread's legs as one, merged with this user's journal notes on them -- see
  * frontend/src/api/http.ts's getTrades/getJournalEntries. getTrades() is
@@ -36,8 +39,35 @@ export function useJournal(): JournalState {
 
   useEffect(() => {
     let cancelled = false;
+    let shown: string | null = null;
+    let busy = true;
     setLoading(true);
     setError(null);
+    // Only the trades are asked for each time; the spreads, which cost the
+    // broker another round, once those have changed.
+    const poll = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const { trades: latest } = await getTrades("all");
+        const signature = tradesSignature(latest);
+        if (cancelled || signature === shown) return;
+        const spreadsRes = await getClosedSpreads("all").catch(() => null);
+        if (cancelled) return;
+        setTrades(latest);
+        setError(null);
+        // Without the spreads, `shown` stays behind and the next poll retries.
+        if (spreadsRes) {
+          setSpreads(spreadsRes.spreads);
+          shown = signature;
+        }
+      } catch {
+        // What is on screen stays right; the next poll tries again.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => void poll(), POLL_MS);
     Promise.all([
       getTrades("all"),
       getJournalEntries(),
@@ -50,15 +80,18 @@ export function useJournal(): JournalState {
         setEntries(journalRes.entries);
         setHiddenIds(new Set(journalRes.hidden));
         setSpreads(spreadsRes?.spreads ?? []);
+        if (spreadsRes) shown = tradesSignature(tradesRes.trades);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load journal");
       })
       .finally(() => {
+        busy = false;
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [mode]);
 

@@ -12,7 +12,7 @@
 
 import { MARKET_TIME_ZONE, displayTimeZone } from "../api/settings";
 
-type Kind = "clock" | "clockSeconds" | "dateTime" | "dateTimeNumeric" | "weekdayDateTime" | "weekdayDate" | "weekday" | "dayKey" | "zoneName";
+type Kind = "clock" | "clockSeconds" | "dateTime" | "dateTimeNumeric" | "weekdayDateTime" | "dayMonth" | "weekdayDate" | "weekday" | "dayKey" | "zoneName";
 
 const OPTIONS: Record<Kind, Intl.DateTimeFormatOptions> = {
   clock: { hour: "2-digit", minute: "2-digit", hour12: false },
@@ -21,6 +21,7 @@ const OPTIONS: Record<Kind, Intl.DateTimeFormatOptions> = {
   dateTimeNumeric: { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false },
   weekdayDateTime: { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false },
   weekdayDate: { weekday: "short", day: "2-digit", month: "2-digit" },
+  dayMonth: { day: "2-digit", month: "short" },
   weekday: { weekday: "short" },
   dayKey: { year: "numeric", month: "2-digit", day: "2-digit" },
   zoneName: { timeZoneName: "short" },
@@ -75,6 +76,11 @@ export function formatWeekdayDateTime(value: string | number | Date): string {
 /** "Tue 08.09." -- the day alone, for a column of closes. */
 export function formatWeekdayDate(value: string | number | Date): string {
   return formatter("weekdayDate", displayTimeZone()).format(toDate(value)).replace(/,/g, "");
+}
+
+/** "08 Sep" */
+export function formatDayMonth(value: string | number | Date): string {
+  return formatter("dayMonth", displayTimeZone()).format(toDate(value));
 }
 
 /** "2026-09-08" in the display zone -- for "is this the same day" checks. */

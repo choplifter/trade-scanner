@@ -306,7 +306,8 @@ class SimOrderService:
 
     async def submit(self, ticket: OrderTicket) -> dict:
         resolved, price = await self._resolve(ticket)
-        return _public_order(await self._broker.submit(resolved, reference_price=price))
+        as_of = self._replay[1] if self._replay is not None else None
+        return _public_order(await self._broker.submit(resolved, reference_price=price, as_of=as_of))
 
     async def cancel(self, order_id: str) -> None:
         await self._broker.cancel(order_id)

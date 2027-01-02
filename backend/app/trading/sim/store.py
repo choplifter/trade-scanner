@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS sim_orders (
     filled_avg_price REAL,
     submitted_at TEXT NOT NULL,
     filled_at TEXT,
-    canceled_at TEXT
+    canceled_at TEXT,
+    as_of TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sim_orders_user_status ON sim_orders(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_sim_orders_parent ON sim_orders(parent_id);
@@ -103,11 +104,15 @@ CREATE INDEX IF NOT EXISTS idx_sim_trades_user_closed_at ON sim_trades(user_id, 
 # multiplier is 100 for an option contract's round trip, 1 for shares.
 _ADDED_TRADE_COLUMNS = {"multiplier": "INTEGER NOT NULL DEFAULT 1"}
 
+# as_of is the replayed moment an order was placed at, null outside a
+# replay: its other times are the real clock's, so nothing else tells.
+_ADDED_ORDER_COLUMNS = {"as_of": "TEXT"}
+
 _ORDER_COLUMNS = (
     "id", "parent_id", "oco_group_id", "leg_role", "client_order_id",
     "symbol", "side", "order_type", "order_class", "qty", "filled_qty",
     "limit_price", "stop_price", "time_in_force", "status",
-    "filled_avg_price", "submitted_at", "filled_at", "canceled_at",
+    "filled_avg_price", "submitted_at", "filled_at", "canceled_at", "as_of",
 )
 
 _POSITION_COLUMNS = (
@@ -142,10 +147,11 @@ class SimStore:
     def _init_schema_sync(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
-            present = {row[1] for row in conn.execute("PRAGMA table_info(sim_trades)")}
-            for column, kind in _ADDED_TRADE_COLUMNS.items():
-                if column not in present:
-                    conn.execute(f"ALTER TABLE sim_trades ADD COLUMN {column} {kind}")
+            for table, added in (("sim_trades", _ADDED_TRADE_COLUMNS), ("sim_orders", _ADDED_ORDER_COLUMNS)):
+                present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+                for column, kind in added.items():
+                    if column not in present:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     async def init_schema(self) -> None:
         """No longer seeds a singleton account row -- each user's
@@ -421,6 +427,24 @@ class SimStore:
     async def insert_trade(self, user_id: int, trade: dict) -> None:
         await asyncio.to_thread(self._insert_trade_sync, user_id, trade, datetime.now(UTC).isoformat())
 
+    @staticmethod
+    def _replayed_orders(conn: sqlite3.Connection, user_id: int) -> dict[str, str]:
+        """Order id -> the replayed moment it was placed at."""
+        found = dict(
+            conn.execute("SELECT id, as_of FROM sim_orders WHERE user_id = ? AND as_of IS NOT NULL", (user_id,)).fetchall()
+        )
+        # The options book's own table (options_store.py). A live expiry's
+        # settlement carries an as_of too, so the source decides there.
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'sim_option_orders'").fetchone():
+            found.update(
+                conn.execute(
+                    "SELECT id, as_of FROM sim_option_orders "
+                    "WHERE user_id = ? AND source = 'replay' AND as_of IS NOT NULL",
+                    (user_id,),
+                ).fetchall()
+            )
+        return found
+
     def _list_trades_sync(self, user_id: int) -> list[dict]:
         with self._connect() as conn:
             # recorded_at: when the trade was really made. A replayed one
@@ -430,9 +454,11 @@ class SimStore:
                 f"ORDER BY closed_at DESC, id",
                 (user_id,),
             ).fetchall()
+            replayed = self._replayed_orders(conn, user_id)
         out = []
         for row in rows:
             d = dict(row)
+            d["replay_as_of"] = replayed.get(d["entry_order_id"])
             try:
                 d["exit_order_ids"] = json.loads(d["exit_order_ids"])
             except (TypeError, ValueError):

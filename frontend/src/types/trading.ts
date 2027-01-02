@@ -140,6 +140,9 @@ export interface Trade {
   /** Simulation only: when the trade was really made -- a replayed one
    * closes on the replayed day. */
   recorded_at?: string;
+  /** Simulation only: the replayed moment the trade was entered at; null
+   * for one made in the live market. */
+  replay_as_of?: string | null;
 }
 
 export interface TradeSummary {

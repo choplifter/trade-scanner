@@ -389,6 +389,16 @@ body {
   border-radius: 3px;
 }
 
+.journal-replay {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
 .journal-hidden > td {
   opacity: 0.5;
 }
