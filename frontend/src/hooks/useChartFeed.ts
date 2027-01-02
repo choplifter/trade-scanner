@@ -208,7 +208,7 @@ export function useChartFeed(symbol: string | null, withIndicators = true): Char
         });
       } else if (msg.type === "quote") {
         setState((s) => ({ ...s, quote: msg }));
-      } else {
+      } else if (msg.type === "error") {
         setState((s) => ({ ...s, error: msg.message }));
       }
     });

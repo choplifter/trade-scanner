@@ -5,9 +5,10 @@ import { subscribeReplaySession } from "../api/replayMode";
 import { useReplaySession } from "./useReplaySession";
 import type { ChainResponse, ExpiryInfo } from "../types/options";
 
-/** Matches the backend's chain TTL (app/options/chain_fetch.py): polling
- * faster would just be served the same cached chain. */
-const CHAIN_POLL_MS = 15_000;
+/** A little longer than the backend's chain TTL (app/options/chain_fetch.py),
+ * so that every poll gets a new chain. The strikes on screen move in between
+ * as well: their bid/ask are streamed (api/optionQuotes.ts). */
+const CHAIN_POLL_MS = 5_000;
 /** In a replay the chain moves with the clock: one refetch per tick, a
  * short debounce so a fast playback does not stack requests. */
 const REPLAY_DEBOUNCE_MS = 250;
@@ -128,7 +129,12 @@ export function useOptionChain(
     };
     setLoading(true);
     load();
-    const timer = setInterval(load, CHAIN_POLL_MS);
+    // Nobody reads a chain in a background tab; coming back loads at once.
+    const poll = () => {
+      if (!document.hidden) load();
+    };
+    const timer = setInterval(poll, CHAIN_POLL_MS);
+    document.addEventListener("visibilitychange", poll);
     let debounce: number | null = null;
     const unsubscribe = subscribeReplaySession(() => {
       if (debounce != null) window.clearTimeout(debounce);
@@ -137,6 +143,7 @@ export function useOptionChain(
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
       unsubscribe();
       if (debounce != null) window.clearTimeout(debounce);
     };

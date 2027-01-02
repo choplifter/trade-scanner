@@ -17,6 +17,11 @@ async def chart_ws(websocket: WebSocket) -> None:
     open/close; server ref-counts the underlying live Alpaca subscription via
     StreamManager and tags outgoing bar messages with symbol for the client
     to demux to the right widget.
+
+    {"type":"chain_quotes","symbols":[...]} names every option contract the
+    tab's chains and tickets show, replacing the list before it; their
+    bid/ask then arrive as {"type":"chain_quotes","quotes":{symbol: [bid,
+    ask, time]}}.
     """
     # Checked before accept() so an unauthenticated attempt fails the
     # handshake cleanly instead of opening a socket just to close it --
@@ -39,6 +44,10 @@ async def chart_ws(websocket: WebSocket) -> None:
     try:
         while True:
             msg = await websocket.receive_json()
+            if msg.get("type") == "chain_quotes":
+                asked = [s for s in msg.get("symbols") or [] if isinstance(s, str) and try_parse_occ(s.upper()) is not None]
+                await option_stream_manager.watch_quotes(websocket, asked)
+                continue
             symbol = (msg.get("symbol") or "").upper()
             if not symbol:
                 continue
@@ -64,5 +73,6 @@ async def chart_ws(websocket: WebSocket) -> None:
         logger.exception("chart_ws connection error")
     finally:
         await manager.unsubscribe_all(websocket)
+        await option_stream_manager.watch_quotes(websocket, [])
         for symbol in subscribed_symbols:
             await manager_for(symbol).unsubscribe(symbol)

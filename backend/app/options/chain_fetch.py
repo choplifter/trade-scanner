@@ -7,7 +7,7 @@ greeks. Both always go through the primary (paper) keys -- market data
 has no per-account split, only orders do.
 
 The cache exists because the picker polls: every open Options widget
-asks for its chain every 15 seconds, and two widgets on the same symbol
+asks for its chain every five seconds, and two widgets on the same symbol
 must not double the calls. Contracts change once a day at most, so they
 are kept longer than quotes.
 """
@@ -53,7 +53,7 @@ STRIKE_MIN_RANGE = 5.0
 # poll costs; the wider ones exist for the spread builder, where a condor's
 # wings sit far outside anything the picker shows -- asked for per symbol
 # rather than paid for on every chain, since ±50 % on a $1-strike name is
-# several hundred strikes a side fetched every fifteen seconds.
+# several hundred strikes a side fetched on every poll.
 STRIKE_WIDTHS: tuple[float, ...] = (0.10, 0.25, 0.50)
 # The far strip, fetched only when asked for and only for the window asked
 # for (a playbook's LEAPS window, the one expiry a ticket loads): the
@@ -81,7 +81,13 @@ _MAX_CONTRACT_PAGES = 20
 # either side) costs about what SPY's does.
 INDEX_WIDTH_SCALE = 0.5
 
-CHAIN_TTL_SECONDS = 15.0
+# Shorter than the widget's poll (CHAIN_POLL_MS in useOptionChain.ts), and
+# counted from when a fetch *started*. Both were 15 s, counted from the end:
+# every second poll then arrived a moment before the entry ran out and was
+# handed the same chain again, so prices moved every 30 seconds.
+CHAIN_TTL_SECONDS = 4.0
+# The day's volume is a second request and moves slowly beside the quotes.
+VOLUME_TTL_SECONDS = 30.0
 CONTRACTS_TTL_SECONDS = 300.0
 
 
@@ -268,6 +274,7 @@ class ChainCache:
         self._far: dict[tuple[str, str, str], _Entry] = {}
         self._board: dict[str, _Entry] = {}
         self._chains: dict[tuple[str, str, float], _Entry] = {}
+        self._volumes: dict[tuple[str, str, float], _Entry] = {}
         self._locks: dict[object, asyncio.Lock] = {}
 
     def _lock(self, key) -> asyncio.Lock:
@@ -289,6 +296,8 @@ class ChainCache:
         self._board.pop(underlying, None)
         for key in [k for k in self._chains if k[0] == underlying]:
             self._chains.pop(key, None)
+        for key in [k for k in self._volumes if k[0] == underlying]:
+            self._volumes.pop(key, None)
 
     async def contracts(
         self, underlying: str, width: float = STRIKE_PCT_RANGE
@@ -388,26 +397,25 @@ class ChainCache:
             entry = self._chains.get(key)
             if entry is not None and self._now() - entry.fetched_at < CHAIN_TTL_SECONDS:
                 return entry.value  # type: ignore[return-value]
-            spot, contracts, expiries = await self.contracts(underlying, width)
+            started, as_of = self._now(), datetime.now(timezone.utc)
+            band_spot, contracts, expiries = await self.contracts(underlying, width)
             below = above = near_width(underlying, width)
             if not any(e.expiry == expiry for e in expiries):
                 # Beyond the picker's window: that one expiry of the far strip.
-                spot, contracts, expiries = await self.far_contracts(underlying, expiry, expiry)
+                band_spot, contracts, expiries = await self.far_contracts(underlying, expiry, expiry)
                 below, above = FAR_STRIKE_BELOW, FAR_STRIKE_ABOVE
                 if not any(e.expiry == expiry for e in expiries):
                     raise LookupError(f"{underlying} has no {expiry.isoformat()} expiry within {FAR_DAYS_AHEAD} days")
-            snapshots = await fetch_snapshots(
-                self._clients,
-                underlying,
-                expiry,
-                *strike_band(spot, below, above),
+            # The band stays where the contracts were fetched, up to
+            # CONTRACTS_TTL_SECONDS ago; the price shown and calculated with
+            # is read now. It used to be the band's, minutes old.
+            low, high = strike_band(band_spot, below, above)
+            snapshots, volumes, live_spot = await asyncio.gather(
+                fetch_snapshots(self._clients, underlying, expiry, low, high),
+                self._day_volumes(key, [m.symbol for m in contracts.values() if m.expiry == expiry]),
+                self._spot_fn(underlying),
             )
-            # One extra call for the whole expiry, alongside the snapshot
-            # one: the chain is cached for CHAIN_TTL_SECONDS either way.
-            volumes = await fetch_day_volumes(
-                self._clients, [m.symbol for m in contracts.values() if m.expiry == expiry]
-            )
-            low, high = strike_band(spot, below, above)
+            spot = live_spot if live_spot is not None and live_spot > 0 else band_spot
             chain = Chain(
                 underlying=underlying,
                 expiry=expiry,
@@ -415,8 +423,18 @@ class ChainCache:
                 strike_low=low,
                 strike_high=high,
                 feed=str(getattr(self._clients.options_feed, "value", self._clients.options_feed)),
-                as_of=datetime.now(timezone.utc),
+                # Before the fetch, not after: a quote streamed while it was
+                # under way is newer than this chain and must win over it.
+                as_of=as_of,
                 rows=build_chain_rows(contracts, snapshots, expiry, volumes),
             )
-            self._chains[key] = _Entry(self._now(), chain)
+            self._chains[key] = _Entry(started, chain)
             return chain
+
+    async def _day_volumes(self, key: tuple[str, str, float], symbols: list[str]) -> dict[str, int]:
+        entry = self._volumes.get(key)
+        if entry is not None and self._now() - entry.fetched_at < VOLUME_TTL_SECONDS:
+            return entry.value  # type: ignore[return-value]
+        volumes = await fetch_day_volumes(self._clients, symbols)
+        self._volumes[key] = _Entry(self._now(), volumes)
+        return volumes

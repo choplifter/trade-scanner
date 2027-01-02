@@ -205,14 +205,42 @@ def test_chain_cache_serves_within_ttl_and_refetches_after():
     assert first.rows[0].call.delta == 0.5 and first.rows[0].put.mid is None
     assert clients.options.calls == 1
 
-    clock["t"] += 10  # inside the 15s chain TTL
+    clock["t"] += 3  # inside the chain TTL
     asyncio.run(cache.chain("SPY", EXPIRY))
     assert clients.options.calls == 1
 
-    clock["t"] += 10  # past it: one more chain fetch, contracts still cached
+    clock["t"] += 3  # past it: one more chain fetch, contracts still cached
     asyncio.run(cache.chain("SPY", EXPIRY))
     assert clients.options.calls == 2
     assert len(clients.trading.requests) == 2  # the two pages of the single contracts fetch
+
+
+def test_every_poll_of_the_widget_gets_a_new_chain_and_the_current_price():
+    """The poll and the TTL used to be equally long, so the entry was always
+    a moment short of its age: every second poll got the old chain, and the
+    price beside it stayed the contracts' for five minutes."""
+    clients = _FakeClients()
+    clock = {"t": 1000.0}
+    fetch = clients.options.get_option_chain
+
+    def slow(request):
+        clock["t"] += 1.5
+        return fetch(request)
+
+    clients.options.get_option_chain = slow
+    price = {"now": 750.0}
+
+    async def spot(_symbol):
+        return price["now"]
+
+    cache = ChainCache(clients, spot, now=lambda: clock["t"])
+    for k in range(4):
+        clock["t"] = 1000.0 + 5 * k  # CHAIN_POLL_MS
+        price["now"] = 750.0 + k
+        chain = asyncio.run(cache.chain("SPY", EXPIRY))
+        assert clients.options.calls == k + 1
+        assert chain.spot == 750.0 + k
+    assert len(clients.trading.requests) == 2  # the contracts stay cached
 
 
 def test_chain_cache_refuses_an_unknown_expiry():

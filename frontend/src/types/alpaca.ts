@@ -184,6 +184,13 @@ export interface ChartQuoteMessage {
   ask_size: number | null;
 }
 
+/** Every contract of this tab's chains and tickets that moved in the last
+ * half second: symbol -> [bid, ask, exchange time]. */
+export interface ChainQuotesMessage {
+  type: "chain_quotes";
+  quotes: Record<string, [number | null, number | null, string]>;
+}
+
 export type ChartSocketMessage = ChartBarMessage | ChartTradeMessage | ChartQuoteMessage | ChartErrorMessage;
 
 /** One named indicator's computed result -- "level" is a static horizontal

@@ -19,6 +19,8 @@ import {
   type ExitField,
 } from "../../utils/optionExits";
 import { useReplaySession } from "../../hooks/useReplaySession";
+import { useFollowedQuotes } from "../../hooks/useLiveQuotes";
+import { netPrices, withLive } from "../../utils/liveQuote";
 import { liveConfirmed, modeBadge, type TradingMode } from "../../api/tradingMode";
 import { useSpreadLevelsContext } from "../../context/SpreadLevelsContext";
 import {
@@ -433,6 +435,27 @@ function ExitEstimate({ payoff, price }: { payoff: Payoff | null; price: number 
   );
 }
 
+/** Mid, natural and whether the limit crosses, off the legs' streamed
+ * quotes. Its own component, so a quote re-renders this line only; the
+ * figures calculated from the price follow with the next preview. */
+function LivePrices({ spread, chain, limit }: { spread: ResolvedSpread; chain: ChainResponse | null; limit: string | null }) {
+  const streamed = chain != null && chain.feed !== "replay";
+  const quoteOf = useFollowedQuotes(streamed ? spread.legs.map((leg) => leg.symbol) : []);
+  const asOfMs = streamed ? Date.parse(chain.as_of) : Infinity;
+  const legs = spread.legs.map((leg) => withLive(leg, quoteOf(leg.symbol), asOfMs));
+  const moved = legs.some((leg, i) => leg !== spread.legs[i]);
+  const net = moved ? netPrices(legs, spread.direction) : null;
+  const shown = net?.mid != null ? { ...spread, net_mid: net.mid, net_natural: net.natural } : spread;
+  return (
+    <>
+      mid {shown.net_mid.toFixed(2)}
+      {shown.net_natural != null ? ` · natural ${shown.net_natural.toFixed(2)}` : ""} · spot{" "}
+      {(streamed && chain.underlying === spread.underlying ? chain.spot : spread.spot).toFixed(2)} · {spread.dte}d
+      {limit != null && <CrossHint spread={shown} limit={limit} />}
+    </>
+  );
+}
+
 export function SpreadTicket({
   symbol,
   expiry,
@@ -524,19 +547,29 @@ export function SpreadTicket({
   // Debounced server preview on every change -- and on every replay tick,
   // since the legs' prices move with the clock.
   const replayAsOf = useReplaySession()?.as_of ?? null;
+  const pricedLimit = limitEdited ? limit : "";
+  // Numbers every preview asked for, so an answer that was overtaken is
+  // dropped.
+  const previewSeq = useRef(0);
+  const ticketToPrice = (): SpreadTicketRequest | null => {
+    if ((building ? builder.length === 0 : !legs) || !qtyOk) return null;
+    const ticket = building
+      ? builderTicket(symbol, expiry, qtyNum, builder, withShares)
+      : ticketFor(symbol, strategy, expiry, qtyNum, legs!, ctx);
+    const limitNum = Number(pricedLimit);
+    if (market) ticket.order_type = "market";
+    else if (limitEdited && Number.isFinite(limitNum) && limitNum > 0) ticket.limit_price = limitNum;
+    return ticket;
+  };
   useEffect(() => {
+    previewSeq.current += 1;
     if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    if ((building ? builder.length === 0 : !legs) || !qtyOk) {
+    const ticket = ticketToPrice();
+    if (!ticket) {
       setPreview(null);
       setRejection(null);
       return;
     }
-    const ticket = building
-      ? builderTicket(symbol, expiry, qtyNum, builder, withShares)
-      : ticketFor(symbol, strategy, expiry, qtyNum, legs!, ctx);
-    const limitNum = Number(limit);
-    if (market) ticket.order_type = "market";
-    else if (limitEdited && Number.isFinite(limitNum) && limitNum > 0) ticket.limit_price = limitNum;
     let cancelled = false;
     setPricing(true);
     timerRef.current = window.setTimeout(() => {
@@ -566,7 +599,36 @@ export function SpreadTicket({
     // legsKey stands in for `legs` (rebuilt objects with equal values);
     // ctx.timeKind for the kind a calendar trades.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, expiry, strategy, legsKey, builderKey, qtyNum, qtyOk, limit, limitEdited, market, ctx.timeKind, replayAsOf]);
+  }, [symbol, expiry, strategy, legsKey, builderKey, qtyNum, qtyOk, pricedLimit, limitEdited, market, ctx.timeKind, replayAsOf]);
+  // Priced again with every refresh of the live chain, quietly: the button
+  // stays usable, and an unedited limit follows the market. Not while the
+  // order is being confirmed -- what is read there is what is sent.
+  const holdPrice = confirming || submitting;
+  const chainAsOf = chain && chain.feed !== "replay" ? chain.as_of : null;
+  useEffect(() => {
+    // After a refused preview too ("No market on a leg"): the quotes come back.
+    const refused = !preview && rejection != null;
+    if (!chainAsOf || holdPrice || pricing || (!preview && !refused)) return;
+    const ticket = ticketToPrice();
+    if (!ticket) return;
+    const seq = ++previewSeq.current;
+    previewSpread(ticket)
+      .then((res) => {
+        if (seq !== previewSeq.current) return;
+        setPreview(res);
+        if (refused) setRejection(null);
+        if (!limitEdited && res.spread.order_type !== "market") {
+          setLimit(prefillLimit(res.spread.limit_price, res.spread.net_natural).toFixed(2));
+        }
+      })
+      // A missed refresh keeps the last price; the next one tries again.
+      .catch(() => {});
+    // Only the refresh is the trigger; everything else has the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chainAsOf]);
+  useEffect(() => {
+    if (holdPrice) previewSeq.current += 1;
+  }, [holdPrice]);
 
   // The strikes on the chart, for as long as this ticket is showing them.
   useEffect(() => {
@@ -1160,10 +1222,7 @@ export function SpreadTicket({
             {market ? " (market)" : ""}
           </strong>
           <span>
-            mid {spread.net_mid.toFixed(2)}
-            {spread.net_natural != null ? ` · natural ${spread.net_natural.toFixed(2)}` : ""} · spot{" "}
-            {spread.spot.toFixed(2)} · {spread.dte}d
-            {!market && <CrossHint spread={spread} limit={limit} />}
+            <LivePrices spread={spread} chain={chain} limit={market ? null : limit} />
           </span>
           <KeyFigures figures={keyFigures(spread, events, account?.equity ?? null, spread.direction === "credit")} />
           <span>

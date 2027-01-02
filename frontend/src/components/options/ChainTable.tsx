@@ -7,6 +7,8 @@ import { formatClock, timeZoneLabel } from "../../utils/time";
 import { symbolDragProps } from "../../utils/dragSymbol";
 import { updateSettings, type ChainGreek } from "../../api/settings";
 import { useSettings } from "../../hooks/useSettings";
+import { useFollowVisibleRows, useLiveQuote } from "../../hooks/useLiveQuotes";
+import { withLive } from "../../utils/liveQuote";
 import { atmIv } from "../../utils/atmIv";
 import { withGloss } from "./glossary";
 
@@ -158,7 +160,7 @@ function lastPrintLabel(lastAt: string): string {
 }
 
 function Side({
-  quote,
+  quote: polled,
   kind,
   strike,
   itm,
@@ -192,6 +194,8 @@ function Side({
   onMoveLeg?: (from: LegRef, to: LegRef) => void;
 }) {
   const [dropping, setDropping] = useState(false);
+  const live = useLiveQuote(replay ? null : (polled?.symbol ?? null));
+  const quote = polled && withLive(polled, live, asOfMs);
   // A cell drags its leg only when it holds one and the builder is
   // showing; otherwise it keeps dragging its symbol.
   const dragsLeg = Boolean(onMoveLeg && role && quote);
@@ -353,6 +357,8 @@ export function ChainTable({ chain, selection, pickable, onPick, onMoveLeg }: Ch
     box.scrollTop += delta - (box.clientHeight - row.offsetHeight) / 2;
   }, [key, chain.rows.length]);
 
+  useFollowVisibleRows(scrollRef, `${key}:${chain.rows.map((r) => r.strike).join()}`, !replay);
+
   let dividerPlaced = false;
   const rows: (StrikeRow | "spot")[] = [];
   for (const row of chain.rows) {
@@ -404,6 +410,7 @@ export function ChainTable({ chain, selection, pickable, onPick, onMoveLeg }: Ch
             ) : (
               <tr
                 key={row.strike}
+                data-contracts={[row.call?.symbol, row.put?.symbol].filter(Boolean).join() || undefined}
                 className={ruled && Math.abs(row.strike / ruled - Math.round(row.strike / ruled)) < 1e-6 ? "chain-row-round" : undefined}
               >
                 <Side

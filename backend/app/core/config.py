@@ -440,6 +440,13 @@ class Settings(BaseSettings):
     # defaults to "iex"; a paid subscription lifts it and .env raises this.
     max_stream_symbols: int = 30
 
+    # Option contracts whose bid/ask the chain and the ticket stream at once,
+    # over every open tab (app.market_data.option_stream_manager). Separate
+    # from the chart cap above: one chain on screen is some sixty contracts.
+    # Past it a strike simply keeps the price of the last poll. Alpaca's own
+    # ceiling is 1000 option quotes on the paid feed, 200 on the free one.
+    max_chain_quotes: int = 400
+
     cors_origins: list[str] = ["http://localhost:5173"]
 
     # Optional -- powers the "AI Trade Ideas" widget, which turns the current

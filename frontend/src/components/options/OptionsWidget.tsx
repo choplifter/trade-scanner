@@ -173,7 +173,7 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
 
   const isTime = TIME_STRATEGIES.has(strategy);
   // How far either side of spot the chain is fetched. The default is what
-  // every fifteen-second poll costs; a condor's wings sit outside it, so
+  // every poll costs; a condor's wings sit outside it, so
   // the wider bands are asked for per symbol rather than paid for always.
   const [chainWidth, setChainWidth] = useState<number>(STRIKE_WIDTHS[0]);
   const chainState = useOptionChain(symbol, enabled, chainWidth);
@@ -275,15 +275,31 @@ export function OptionsWidget({ symbol, mode, onSelectSymbol, focusContract }: O
     manualRef.current = false;
     setPicking("short");
   }, [symbol, expiry, strategy, timeKind]);
+  // What the legs on the ticket were picked for. A refresh of the same live
+  // chain leaves them alone: the nearest strike to a target delta changes
+  // with every few cents, and the legs must not move under a ticket being
+  // read or confirmed. A replay step is a new market and picks again.
+  const pickedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!chain) {
+      pickedForRef.current = null;
       setLegs(null);
       return;
     }
     // The builder is never auto-picked: its legs are the ones put there.
     if (building) return;
     if (manualRef.current) return;
-    setLegs(defaultLegs(strategy, chain, width, ctx));
+    const pickFor =
+      chain.feed === "replay"
+        ? null
+        : JSON.stringify([
+            chain.underlying, chain.expiry, strategy, width, ctx.timeKind, ctx.longExpiry, ctx.longChain?.expiry, ctx.shortTarget,
+          ]);
+    if (pickFor !== null && pickFor === pickedForRef.current) return;
+    const picked = defaultLegs(strategy, chain, width, ctx);
+    // Nothing to pick from yet (no quotes): the next refresh tries again.
+    pickedForRef.current = picked ? pickFor : null;
+    setLegs(picked);
     // Only the inputs of the default pick, not `legs` itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chain, strategy, width, building, ctx.timeKind, ctx.longExpiry, ctx.longChain, ctx.shortTarget]);

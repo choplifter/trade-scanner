@@ -540,7 +540,7 @@ class OptionsService:
         contain the ticket's own strikes.
 
         The default band is ±10 % of spot, which is the right cost for a
-        chain being polled every fifteen seconds and far too narrow for the
+        chain being polled every few seconds and far too narrow for the
         wings of a condor: a 600 put on a 1,070 underlying sits 44 % out,
         and resolve_legs answered "No put at strike 600" for a strike that
         is listed and tradable. The width the reader picked in the widget

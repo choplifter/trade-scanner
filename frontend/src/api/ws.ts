@@ -1,6 +1,7 @@
 import ReconnectingWebSocket from "reconnecting-websocket";
 
-import type { ChartSocketMessage, ScannerUpdateMessage } from "../types/alpaca";
+import { connectQuotes, dropQuotes, takeQuotes } from "./optionQuotes";
+import type { ChainQuotesMessage, ChartSocketMessage, ScannerUpdateMessage } from "../types/alpaca";
 import type { NewsFeedItemMessage } from "../types/newsFeed";
 import type { ReplayUpdateMessage } from "../types/replay";
 import type { Screen, ScreenUpdateMessage } from "../types/screener";
@@ -152,11 +153,50 @@ export const scannerSocket = new ScannerSocket(
   "scanner",
 );
 
-export const chartSocket = new TopicSocket<ChartSocketMessage>(
+/**
+ * The chart socket also carries the option chain's live quotes. Those are
+ * one set per connection, replaced as a whole when the chain scrolls, rather
+ * than a topic per contract: sixty strikes would be sixty messages each way.
+ */
+class ChartSocket extends TopicSocket<ChartSocketMessage | ChainQuotesMessage> {
+  private contracts: string[] = [];
+
+  constructor(path: string, topicKey: (msg: ChartSocketMessage | ChainQuotesMessage) => string, param: string) {
+    super(path, topicKey, param);
+    this.socket.addEventListener("close", dropQuotes);
+  }
+
+  protected handleMessage(msg: ChartSocketMessage | ChainQuotesMessage): boolean {
+    if (msg.type !== "chain_quotes") return false;
+    takeQuotes(msg.quotes);
+    return true;
+  }
+
+  protected handleOpen(): void {
+    if (this.contracts.length) this.sendContracts();
+  }
+
+  private sendContracts() {
+    if (this.socket.readyState === WS_OPEN) {
+      this.socket.send(JSON.stringify({ type: "chain_quotes", symbols: this.contracts }));
+    }
+  }
+
+  setChainContracts(symbols: string[]): void {
+    if (symbols.length === this.contracts.length && symbols.every((s) => this.contracts.includes(s))) return;
+    this.contracts = symbols;
+    // If the socket isn't open yet, handleOpen sends it on connect.
+    this.sendContracts();
+  }
+}
+
+export const chartSocket: ChartSocket = new ChartSocket(
   "/ws/chart",
-  (msg) => msg.symbol,
+  // Chain quotes are claimed by handleMessage before this runs.
+  (msg) => ("symbol" in msg ? msg.symbol : ""),
   "symbol",
 );
+connectQuotes(chartSocket);
 
 /** History-replay's counterpart to scannerSocket -- topic-keyed the same
  * way ("gainers"/"losers"/"most_active"), but scoped server-side to the

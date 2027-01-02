@@ -146,7 +146,9 @@ async def lifespan(app: FastAPI):
     manager = ConnectionManager()
     app.state.connection_manager = manager
     app.state.stream_manager = StreamManager(clients, manager, settings.max_stream_symbols)
-    app.state.option_stream_manager = OptionStreamManager(clients, manager, settings.max_stream_symbols)
+    app.state.option_stream_manager = OptionStreamManager(
+        clients, manager, settings.max_stream_symbols, max_chain_quotes=settings.max_chain_quotes
+    )
     # Live user-defined screens. Separate from ConnectionManager because a
     # screen's result is per-connection, not shareable across a topic --
     # see app.ws.screen_subscriptions.
